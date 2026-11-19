@@ -31,6 +31,15 @@ import java.util.TimeZone
  * answer carries the copy's path, extension, size and SHA-256; nothing is sent from here: the app sends it. The person's
  * own files are never changed or removed.
  */
+/** Where the folder chooser first opens: the phone storage's Recordings folder when it is there, else nowhere special. */
+object RecordingFolderStart {
+    const val AUTHORITY = "com.android.externalstorage.documents"
+    const val FOLDER = "Recordings"
+
+    /** The storage document id to open at, or null when [exists] says the folder is not there. */
+    fun documentId(exists: (String) -> Boolean): String? = if (exists(FOLDER)) "primary:$FOLDER" else null
+}
+
 object RecordingFunctions {
     const val SWITCH = "sylloo_feature_calls_recording"
     const val TAG = "SyllooRecordings"
@@ -68,7 +77,7 @@ object RecordingFunctions {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
             )
-            folder(context)?.let { intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, it) }
+            (folder(context) ?: firstStart())?.let { intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, it) }
 
             val started = SyllooCoordinator.run { coordinator, _ ->
                 coordinator.startForResult(intent) { result -> SyllooEvents.send("CallsFolderAnswered", answered(context, id, result.resultCode, result.data?.data)) }
@@ -76,6 +85,19 @@ object RecordingFunctions {
 
             return BridgeResponse.success(mapOf("status" to if (started) "asking" else "failed"))
         }
+    }
+
+    /**
+     * The first time, the chooser opens at the phone's Recordings folder, where Samsung's recorder writes (Recordings/Call),
+     * so the person needs no browsing (some phones' choosers list nothing at the storage's top). No such folder: the
+     * chooser opens where Android likes, as before.
+     */
+    private fun firstStart(): Uri? = try {
+        val root = android.os.Environment.getExternalStorageDirectory()
+        RecordingFolderStart.documentId { File(root, it).isDirectory }
+            ?.let { DocumentsContract.buildDocumentUri(RecordingFolderStart.AUTHORITY, it) }
+    } catch (e: Exception) {
+        null
     }
 
     private fun answered(context: Context, id: String?, code: Int, uri: Uri?) = try {

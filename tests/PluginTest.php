@@ -19,6 +19,7 @@ it('has a valid manifest with the jobs of plan §4.6', function () {
             'Scan.Camera', 'Scan.Answer', 'Sms.Send', 'Sms.Sims', 'Sms.Permission', 'Messages.Start', 'Messages.Work',
             'Messages.Stop', 'Messages.Status', 'Notice.Schedule', 'Notice.Cancel', 'Notice.Opened', 'Calls.Recent',
             'Calls.Ended', 'Calls.Permission', 'Calls.Status', 'Calls.Folder', 'Calls.FolderStatus', 'Calls.Recording', 'Calls.RecordingDrop',
+            'Live.Start', 'Live.Subscribe', 'Live.Stop', 'Live.Status', 'Share.Send', 'Documents.Open', 'Display.Screens', 'Display.Show', 'Display.Hide',
         ]);
 });
 
@@ -50,6 +51,7 @@ it('declares the permissions and only free, open dependencies', function () {
         'androidx.camera:camera-camera2:1.4.1',
         'androidx.camera:camera-lifecycle:1.4.1',
         'androidx.camera:camera-view:1.4.1',
+        'com.squareup.okhttp3:okhttp:4.12.0',
     ])->and($this->manifest['android']['permissions'])->not->toContain('android.permission.ACCESS_BACKGROUND_LOCATION');
 });
 

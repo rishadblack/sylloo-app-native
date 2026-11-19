@@ -80,6 +80,18 @@ return [
      *   recorder's file of a saved work call, found in the one folder the person chose and copied for the app to send;
      *   crm-call-recording-plan.md CR3). Needs no manifest permission (Android's folder chooser gives the read grant);
      *   off, every call answers `not_set_up`.
+     * - live: Live.Start / Live.Subscribe / Live.Stop / Live.Status (the office's live commands while the app is open:
+     *   one Pusher-protocol socket to the office's Reverb, android-pos-plan.md N4). Needs only INTERNET; off, every call
+     *   answers `not_set_up`.
+     * - share: Share.Send (a file of the app's storage or the shared Documents folder through Android's share sheet).
+     *   Needs no permission and no manifest line: it uses the FileProvider NativePHP's Android shell already declares
+     *   (its cache folder). Off, every call answers `not_set_up`.
+     * - documents: Documents.Open (Android's file chooser; the picked file is copied into the app's own folder, at
+     *   most 5 MB, answer DocumentPicked). Needs no permission (the chooser gives the read grant). Off, every call
+     *   answers `not_set_up`.
+     * - display: Display.Screens / Display.Show / Display.Hide (the app's own page on the device's second screen, a
+     *   POS terminal's customer display; Android's Presentation API). Needs no permission and no manifest line. Off,
+     *   every call answers `not_set_up`.
      *
      * A change needs a new build (the permissions are in the APK).
      */
@@ -92,6 +104,10 @@ return [
         'calls_recent' => (bool) env('SYLLOO_NATIVE_CALLS_RECENT', false),
         'calls_ended' => (bool) env('SYLLOO_NATIVE_CALLS_ENDED', false),
         'calls_recording' => (bool) env('SYLLOO_NATIVE_CALLS_RECORDING', false),
+        'live' => (bool) env('SYLLOO_NATIVE_LIVE', false),
+        'share' => (bool) env('SYLLOO_NATIVE_SHARE', false),
+        'documents' => (bool) env('SYLLOO_NATIVE_DOCUMENTS', false),
+        'display' => (bool) env('SYLLOO_NATIVE_DISPLAY', false),
     ],
 
     /*

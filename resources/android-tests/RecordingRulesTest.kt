@@ -93,4 +93,13 @@ class RecordingRulesTest {
         assertNull(RecordingRules.copyName("", "mp4"))
         assertNull(RecordingRules.copyName(null, "mp4"))
     }
+
+    @Test
+    fun theFolderChooserFirstOpensAtRecordingsOnlyWhenItIsThere() {
+        val asked = ArrayList<String>()
+        assertEquals("primary:Recordings", RecordingFolderStart.documentId { asked.add(it); true })
+        assertEquals(listOf("Recordings"), asked)
+        assertNull(RecordingFolderStart.documentId { false })
+        assertEquals("com.android.externalstorage.documents", RecordingFolderStart.AUTHORITY)
+    }
 }

@@ -41,6 +41,10 @@ Jobs the Android till needs and other apps do not. Each is off by default; turn 
     'calls_recent' => true, // Calls.Recent, Calls.Permission, Calls.Status (env SYLLOO_NATIVE_CALLS_RECENT)
     'calls_ended' => true,  // Calls.Ended (wake after a call)             (env SYLLOO_NATIVE_CALLS_ENDED)
     'calls_recording' => true, // Calls.Folder, Calls.Recording, ...       (env SYLLOO_NATIVE_CALLS_RECORDING)
+    'live' => true,       // Live.* (the office's live socket)             (env SYLLOO_NATIVE_LIVE)
+    'share' => true,      // Share.Send (Android's share sheet)            (env SYLLOO_NATIVE_SHARE)
+    'documents' => true,  // Documents.Open (Android's file chooser)       (env SYLLOO_NATIVE_DOCUMENTS)
+    'display' => true,    // Display.* (a page on the second screen)       (env SYLLOO_NATIVE_DISPLAY)
 ],
 ```
 
@@ -225,6 +229,58 @@ name within 90 seconds of the call's start (the name is local time), else a file
 another long number, or two files that could be it, is never taken. The copy is app-private: AAC (m4a, mp4, aac, 3gp)
 is re-wrapped as `.mp4` with MediaMuxer (the sound is not re-encoded), mp3 / wav / ogg are copied, AMR is
 `unsupported`. The person's own files are never changed.
+
+### Sharing a file (Android's share sheet)
+
+```php
+use Rishadblack\SyllooAppNative\FileShare;
+
+app(FileShare::class)->send(storage_path('app/reports/z-report.pdf'), 'application/pdf', 'Send the Z report', 'z-7');
+// started | not_set_up | not_allowed | not_found | too_big | failed, at once (Android never says what was picked)
+```
+
+Only a file inside the app's storage (`storage_path()`; on the phone Kotlin allows the app's own folders) or the
+phone's shared Documents folder (`/storage/emulated/0/Documents/`), with no `..`: the rule is `Support\FileRules` in
+PHP and `ShareRules` in Kotlin (JVM-tested), and Kotlin checks the real path again. The phone copies the file (at most
+50 MB) into its cache (`sylloo-share/`, copies older than a day are removed) and sends `ACTION_SEND` in a chooser with a
+content address of the FileProvider NativePHP's Android shell already declares (`<package>.fileprovider`, cache
+folder) and a read grant for the chosen app only. `features.share` adds nothing to the manifest. The type is the one
+given, else the file's extension's. The class is `FileShare` so it never meets NativePHP's own `Share` facade.
+
+### A page on the second screen (customer display)
+
+```php
+use Rishadblack\SyllooAppNative\SecondScreen;
+
+app(SecondScreen::class)->screens();          // [['id' => 2, 'name' => 'HDMI', 'width' => 1920, 'height' => 1080]]
+app(SecondScreen::class)->show($html);        // shown | no_screen | not_set_up | too_big | failed
+app(SecondScreen::class)->hide();             // hidden | not_set_up
+```
+
+Android's Presentation API on the first presentation display that is not the device's own screen (a POS terminal's
+customer display, an HDMI or wireless screen; rule `DisplayRules` in Kotlin, JVM-tested). One Presentation on
+NativePHP's activity holds a web view with script, network, file and content access off; only the page itself loads
+(pictures inline as `data:` addresses). Each `show()` loads the new page into it; when the screen goes away or the
+activity stops it is dismissed and made again on the next `show()`. Pages are at most 2 MB. `features.display` adds
+nothing to the manifest and needs no permission.
+
+### Opening a document (Android's file chooser)
+
+```php
+use Rishadblack\SyllooAppNative\Documents;
+use Rishadblack\SyllooAppNative\Events\DocumentPicked;
+
+app(Documents::class)->open(['application/json'], 'import');   // asking | not_set_up | failed
+
+#[On(DocumentPicked::class)]   // status picked | cancelled | failed, id, path (the app's copy), name, size, reason too_big | unreadable
+public function picked(...$event) { /* read the copy, then */ app(Documents::class)->forget($path); }
+```
+
+`Documents.Open` shows Android's file chooser (`ACTION_OPEN_DOCUMENT`, filtered on the types, `*/*` when none) and
+copies the picked file's bytes into the app's own folder (`files/sylloo_documents/<time>-<name>`, at most 5 MB; a
+bigger one is `failed` with reason `too_big`). The chooser gives a read grant of that one file, so no storage
+permission is asked and `features.documents` adds nothing to the manifest. The types and the size cap are Kotlin
+`DocumentRules` (JVM-tested).
 
 ### Push buttons
 

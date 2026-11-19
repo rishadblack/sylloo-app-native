@@ -12,7 +12,7 @@ namespace Rishadblack\SyllooAppNative\Support;
  */
 final class FeatureManifest
 {
-    public const FEATURES = ['print', 'scan_keys', 'scan_camera', 'sms_send', 'notice_schedule', 'calls_recent', 'calls_ended', 'calls_recording'];
+    public const FEATURES = ['print', 'scan_keys', 'scan_camera', 'sms_send', 'notice_schedule', 'calls_recent', 'calls_ended', 'calls_recording', 'live', 'share', 'documents', 'display'];
 
     public const VALUES_RES = 'values/sylloo_features.xml';
 
@@ -65,6 +65,12 @@ final class FeatureManifest
             '<uses-permission android:name="android.permission.READ_PHONE_STATE" />',
         ],
         'calls_recording' => [],
+        'live' => [],
+        // Share.Send uses the FileProvider of NativePHP's shell (its cache folder); Documents.Open the chooser's grant.
+        'share' => [],
+        'documents' => [],
+        // Display.Show draws on a presentation display: no permission (a Presentation is a window of the app's activity).
+        'display' => [],
     ];
 
     /**

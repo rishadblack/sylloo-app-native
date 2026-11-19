@@ -27,7 +27,7 @@ describe('Switched off (the default)', function () {
     it('answers not_set_up without asking the phone', function () {
         $printer = app(Printer::class);
 
-        expect(config('sylloo-app-native.features'))->toBe(['print' => false, 'scan_keys' => false, 'scan_camera' => false, 'sms_send' => false, 'notice_schedule' => false, 'calls_recent' => false, 'calls_ended' => false, 'calls_recording' => false])
+        expect(config('sylloo-app-native.features'))->toBe(['print' => false, 'scan_keys' => false, 'scan_camera' => false, 'sms_send' => false, 'notice_schedule' => false, 'calls_recent' => false, 'calls_ended' => false, 'calls_recording' => false, 'live' => false, 'share' => false, 'documents' => false, 'display' => false])
             ->and($printer->enabled())->toBeFalse()
             ->and($printer->receipt('<p>x</p>', 58, 'bt:AA:BB:CC:DD:EE:FF')->status)->toBe('not_set_up')
             ->and($printer->picture("\x89PNG\r\n\x1a\nx", 80, 'net:10.0.0.5')->status)->toBe('not_set_up')

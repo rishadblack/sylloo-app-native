@@ -351,6 +351,78 @@
                 "context"
             ],
             "description": "Remove the app's copy of a call's recording"
+        },
+        {
+            "name": "Live.Start",
+            "android": "com.rishadblack.plugins.sylloo_app_native.LiveFunctions.Start",
+            "android_params": [
+                "context"
+            ],
+            "description": "Open the live socket to the office's Reverb (answer: LiveConnected)"
+        },
+        {
+            "name": "Live.Subscribe",
+            "android": "com.rishadblack.plugins.sylloo_app_native.LiveFunctions.Subscribe",
+            "android_params": [
+                "context"
+            ],
+            "description": "Join a private channel with the office's signature"
+        },
+        {
+            "name": "Live.Stop",
+            "android": "com.rishadblack.plugins.sylloo_app_native.LiveFunctions.Stop",
+            "android_params": [
+                "context"
+            ],
+            "description": "Close the live socket"
+        },
+        {
+            "name": "Live.Status",
+            "android": "com.rishadblack.plugins.sylloo_app_native.LiveFunctions.Status",
+            "android_params": [
+                "context"
+            ],
+            "description": "Whether the live socket is open, and its channels"
+        },
+        {
+            "name": "Share.Send",
+            "android": "com.rishadblack.plugins.sylloo_app_native.ShareFunctions.Send",
+            "android_params": [
+                "context"
+            ],
+            "description": "Share a file of the app's storage or the shared Documents folder through Android's share sheet (FileProvider copy, read grant); off unless features.share"
+        },
+        {
+            "name": "Documents.Open",
+            "android": "com.rishadblack.plugins.sylloo_app_native.DocumentFunctions.Open",
+            "android_params": [
+                "context"
+            ],
+            "description": "Android's file chooser (ACTION_OPEN_DOCUMENT); the picked file is copied app-private, at most 5 MB (answer: DocumentPicked); off unless features.documents"
+        },
+        {
+            "name": "Display.Screens",
+            "android": "com.rishadblack.plugins.sylloo_app_native.DisplayFunctions.Screens",
+            "android_params": [
+                "context"
+            ],
+            "description": "The device's second screens (Android presentation displays); off unless features.display"
+        },
+        {
+            "name": "Display.Show",
+            "android": "com.rishadblack.plugins.sylloo_app_native.DisplayFunctions.Show",
+            "android_params": [
+                "context"
+            ],
+            "description": "Show the app's self-contained page on the second screen (Presentation with a locked-down web view); off unless features.display"
+        },
+        {
+            "name": "Display.Hide",
+            "android": "com.rishadblack.plugins.sylloo_app_native.DisplayFunctions.Hide",
+            "android_params": [
+                "context"
+            ],
+            "description": "Take the page off the second screen"
         }
     ],
     "android": {
@@ -374,7 +446,8 @@
                 "androidx.camera:camera-core:1.4.1",
                 "androidx.camera:camera-camera2:1.4.1",
                 "androidx.camera:camera-lifecycle:1.4.1",
-                "androidx.camera:camera-view:1.4.1"
+                "androidx.camera:camera-view:1.4.1",
+                "com.squareup.okhttp3:okhttp:4.12.0"
             ]
         },
         "activities": [
@@ -444,7 +517,12 @@
         "Rishadblack\\SyllooAppNative\\Events\\SmsPermissionAnswered",
         "Rishadblack\\SyllooAppNative\\Events\\NoticeOpened",
         "Rishadblack\\SyllooAppNative\\Events\\CallsPermissionAnswered",
-        "Rishadblack\\SyllooAppNative\\Events\\CallsFolderAnswered"
+        "Rishadblack\\SyllooAppNative\\Events\\CallsFolderAnswered",
+        "Rishadblack\\SyllooAppNative\\Events\\LiveConnected",
+        "Rishadblack\\SyllooAppNative\\Events\\LiveReceived",
+        "Rishadblack\\SyllooAppNative\\Events\\LiveClosed",
+        "Rishadblack\\SyllooAppNative\\Events\\LiveJoined",
+        "Rishadblack\\SyllooAppNative\\Events\\DocumentPicked"
     ],
     "service_provider": "Rishadblack\\SyllooAppNative\\SyllooAppNativeServiceProvider",
     "hooks": {
