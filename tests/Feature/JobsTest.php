@@ -2,13 +2,17 @@
 
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
 use Native\Mobile\Testing\Native;
 use Rishadblack\SyllooAppBase\Contracts\SecretStore;
+use Rishadblack\SyllooAppBase\Testing\TestDevice;
 use Rishadblack\SyllooAppNative\Camera;
 use Rishadblack\SyllooAppNative\Contracts\QrScanner;
 use Rishadblack\SyllooAppNative\Contracts\WaitingSender;
 use Rishadblack\SyllooAppNative\Data\LocationReading;
 use Rishadblack\SyllooAppNative\Events\LocationAnswered;
+use Rishadblack\SyllooAppNative\Events\PushPermissionAnswered;
+use Rishadblack\SyllooAppNative\Faces;
 use Rishadblack\SyllooAppNative\Location;
 use Rishadblack\SyllooAppNative\Lock;
 use Rishadblack\SyllooAppNative\Phone;
@@ -161,7 +165,45 @@ describe('Qr', function () {
         expect(app(Qr::class))->toBeInstanceOf(QrScanner::class)
             ->and(app(Qr::class)->start('activate-code'))->toBeTrue();
 
-        $this->bridge->assertCalled('Qr.Scan', fn ($p) => $p === ['id' => 'activate-code']);
+        $this->bridge->assertCalled('Qr.Scan', fn ($p) => $p['id'] === 'activate-code' && $p['cancel_label'] === 'Cancel' && $p['hint_label'] === 'Point the camera at the QR code.');
+    });
+
+    it('draws the scanner\'s Cancel as the app\'s own pill, in the app\'s language', function () {
+        $this->bridge->respondTo('Qr.Scan', ['started' => true]);
+        app()->setLocale('bn');
+
+        app(Qr::class)->start('punch-qr');
+
+        $kotlin = (string) file_get_contents(__DIR__.'/../../resources/android/QrFunctions.kt');
+
+        $this->bridge->assertCalled('Qr.Scan', fn ($p) => $p['cancel_label'] === 'বাতিল');
+        expect($kotlin)->toContain('putExtra("cancel_label", cancelLabel)')
+            ->and($kotlin)->toContain('getStringExtra("cancel_label")')
+            ->and($kotlin)->toContain('GradientDrawable')
+            ->and($kotlin)->not->toContain('Button(this)');
+    });
+});
+
+describe('Push permission answer (asked from Home)', function () {
+    it('reaches the app\'s Laravel listener from a screen with no listener of its own', function () {
+        TestDevice::bind();
+        $heard = [];
+        Event::listen(PushPermissionAnswered::class, function (PushPermissionAnswered $answer) use (&$heard) {
+            $heard[] = [$answer->status, $answer->id];
+        });
+
+        Native::test(Faces\About::class)->emitNative(PushPermissionAnswered::class, ['status' => 'granted', 'id' => 'push']);
+
+        expect($heard)->toBe([['granted', 'push']]);
+    });
+
+    it('is sent from Kotlin only through the retrying SyllooEvents delivery, also when already granted', function () {
+        $push = (string) file_get_contents(__DIR__.'/../../resources/android/PushFunctions.kt');
+        $coordinator = (string) file_get_contents(__DIR__.'/../../resources/android/SyllooCoordinator.kt');
+
+        expect(substr_count($push, 'SyllooEvents.send("PushPermissionAnswered"'))->toBe(2)
+            ->and($push)->not->toContain('sendNativeEvent(')
+            ->and($coordinator)->toContain('if (!queued && attempt + 1 < QUEUE_TRIES)');
     });
 });
 

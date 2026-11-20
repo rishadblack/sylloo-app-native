@@ -9,6 +9,8 @@ return [
     'scan_qr_not_a_code' => 'Tämä QR-koodi ei ole aktivointikoodi. Skannaa aktivointikoodin vieressä oleva QR-koodi tai kirjoita 16 numeroa.',
     'scan_qr_denied' => 'Kameraa ei ole sallittu. Kirjoita koodi tai salli kamera puhelimen asetuksista.',
     'scan_qr_failed' => 'Kamera ei käynnistynyt. Kirjoita koodi.',
+    'scan_cancel' => 'Peruuta',
+    'scan_qr_hint' => 'Osoita kameralla QR-koodia.',
     'scan_continuous' => 'Jatkuva skannaus',
     'scan_on' => 'Päällä',
     'scan_off' => 'Pois',

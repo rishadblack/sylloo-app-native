@@ -9,12 +9,13 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -77,6 +78,8 @@ object QrFunctions {
     class Scan(private val context: Context) : BridgeFunction {
         override fun execute(parameters: Map<String, Any>): Map<String, Any> {
             val id = parameters["id"] as? String
+            val cancelLabel = parameters["cancel_label"] as? String
+            val hintLabel = parameters["hint_label"] as? String
 
             val started = SyllooCoordinator.run { coordinator, activity ->
                 coordinator.withPermissions(arrayOf(Manifest.permission.CAMERA)) { granted ->
@@ -85,7 +88,10 @@ object QrFunctions {
                         return@withPermissions
                     }
 
-                    coordinator.startForResult(Intent(activity, QrScanActivity::class.java)) { result ->
+                    val intent = Intent(activity, QrScanActivity::class.java)
+                        .putExtra("cancel_label", cancelLabel)
+                        .putExtra("hint_label", hintLabel)
+                    coordinator.startForResult(intent) { result ->
                         val text = result.data?.getStringExtra("text")
                         val status = when {
                             result.resultCode == Activity.RESULT_OK && text != null -> "scanned"
@@ -105,7 +111,9 @@ object QrFunctions {
 }
 
 /**
- * The scanner screen: the live picture with a square to aim at, and Cancel. The first code read ends it.
+ * The scanner screen: the live picture with a square to aim at, a line saying what to aim at, and Cancel drawn as the
+ * app's own dark pill (as the barcode screen's Done; phone check 2026-11-20: a plain grey system button), both in the
+ * app's language (`cancel_label`, `hint_label`). The first code read ends it.
  */
 class QrScanActivity : ComponentActivity() {
     private val analysisThread = Executors.newSingleThreadExecutor()
@@ -119,8 +127,29 @@ class QrScanActivity : ComponentActivity() {
         root.addView(preview, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(AimView(this), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        val cancel = Button(this).apply {
-            text = getString(android.R.string.cancel)
+        val density = resources.displayMetrics.density
+        val cancel = TextView(this).apply {
+            text = ScanLabels.text(intent.getStringExtra("cancel_label"), getString(android.R.string.cancel))
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            gravity = Gravity.CENTER
+            val pad = (22 * density).toInt()
+            setPadding(pad, 0, pad, 0)
+            minHeight = (48 * density).toInt()
+            minWidth = (120 * density).toInt()
+            background = GradientDrawable().apply {
+                cornerRadius = 24 * density
+                setColor(Color.argb(160, 0, 0, 0))
+                setStroke((1 * density).toInt(), Color.argb(90, 255, 255, 255))
+            }
+            isClickable = true
+            isFocusable = true
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = android.widget.Button::class.java.name
+                }
+            }
             setOnClickListener {
                 setResult(Activity.RESULT_CANCELED)
                 finish()
@@ -129,12 +158,30 @@ class QrScanActivity : ComponentActivity() {
         val cancelParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         root.addView(cancel, cancelParams)
 
-        // Keep Cancel clear of the navigation bar (Android 15 and newer draw the screen edge to edge).
-        val space = (32 * resources.displayMetrics.density).toInt()
+        val hint = TextView(this).apply {
+            text = intent.getStringExtra("hint_label")?.trim()?.take(80) ?: ""
+            visibility = if (text.isNullOrEmpty()) View.GONE else View.VISIBLE
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            gravity = Gravity.CENTER
+            val pad = (16 * density).toInt()
+            setPadding(pad, pad / 2, pad, pad / 2)
+            background = GradientDrawable().apply {
+                cornerRadius = 18 * density
+                setColor(Color.argb(140, 0, 0, 0))
+            }
+        }
+        val hintParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+        root.addView(hint, hintParams)
+
+        // Keep Cancel and the hint clear of the status and navigation bars (Android 15 and newer draw edge to edge).
+        val space = (32 * density).toInt()
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             cancelParams.bottomMargin = bars.bottom + space
             cancel.layoutParams = cancelParams
+            hintParams.topMargin = bars.top + space
+            hint.layoutParams = hintParams
             insets
         }
 

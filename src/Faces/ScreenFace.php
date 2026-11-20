@@ -243,7 +243,23 @@ abstract class ScreenFace extends NativeComponent
             'places' => $places,
             'header' => $this->header(),
             'pad' => self::padLimits(),
+            'back' => $this->showsBack($screen->name(), $state),
         ]);
+    }
+
+    /** The shared screens opened on top of another one (the app's menu), whose top bar has a back arrow. */
+    public const ON_TOP = ['businesses', 'about', 'language', 'pin_settings', 'messages', 'messages_accept'];
+
+    /**
+     * The top bar's back arrow (phone check 2026-11-20: Businesses had none): on a screen opened on top of another
+     * ({@see self::ON_TOP}, and "This device"), while there is a screen below it. The steps (Activate, Sign in, PIN,
+     * lock, states) replace each other and have none.
+     */
+    protected function showsBack(string $screen, ScreenState $state): bool
+    {
+        $onTop = in_array($screen, self::ON_TOP, true) || ($screen === 'activate' && ($state->data['details'] ?? false) === true);
+
+        return $onTop && ! ($this->nativeRouter?->isRootScreen() ?? false);
     }
 
     /**

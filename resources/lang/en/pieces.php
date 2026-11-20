@@ -9,6 +9,8 @@ return [
     'scan_qr_not_a_code' => 'This QR code is not an activation code. Scan the QR code shown next to the activation code, or type the 16 digits.',
     'scan_qr_denied' => 'The camera is not allowed. Please type the code, or allow the camera in the phone settings.',
     'scan_qr_failed' => 'The camera could not start. Please type the code.',
+    'scan_cancel' => 'Cancel',
+    'scan_qr_hint' => 'Point the camera at the QR code.',
     'scan_continuous' => 'Continuous scan',
     'scan_on' => 'On',
     'scan_off' => 'Off',

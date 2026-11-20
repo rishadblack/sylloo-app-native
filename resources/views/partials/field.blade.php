@@ -11,13 +11,13 @@
 
 @switch ($field->type)
     @case('code')
-        <native:outlined-text-input class="w-full" :label="$field->label ?? ''" keyboard="number" max-length="19"
+        <native:outlined-text-input native:key="field-{{ $field->name }}" class="w-full" :label="$field->label ?? ''" keyboard="number" max-length="19"
             :error="$error !== null" :supporting="$supporting"
             :value="$fields[$field->name] ?? ''" _change="__syncProperty('fields.{{ $field->name }}')" sync-mode="debounce" debounce-ms="300" @submit="submit('{{ $field->name }}')" />
         @break
 
     @case('pin')
-        <native:outlined-text-input class="w-full" :label="$field->label ?? ''" keyboard="number" secure revealable :max-length="$pad['max']"
+        <native:outlined-text-input native:key="field-{{ $field->name }}" class="w-full" :label="$field->label ?? ''" keyboard="number" secure revealable :max-length="$pad['max']"
             :error="$error !== null" :supporting="$supporting"
             :value="$fields[$field->name] ?? ''" _change="__syncProperty('fields.{{ $field->name }}')" sync-mode="debounce" debounce-ms="300" @submit="submit('{{ $field->name }}')" />
         @break
@@ -39,13 +39,13 @@
             @foreach ([['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9']] as $keys)
                 <native:row class="w-full gap-3">
                     @foreach ($keys as $digit)
-                        <native:button class="flex-1" variant="secondary" size="lg" @press="pad('{{ $field->name }}', '{{ $digit }}')">{{ $digit }}</native:button>
+                        <native:button class="flex-1" variant="secondary" size="lg" @press="pad('{{ $field->name }}', '{{ $digit }}')">{{ \Rishadblack\SyllooAppNative\Faces\NativeLook::digits($digit) }}</native:button>
                     @endforeach
                 </native:row>
             @endforeach
             <native:row class="w-full gap-3">
                 <native:button class="flex-1" variant="ghost" size="lg" icon="backspace" :a11y-label="\Rishadblack\SyllooAppBase\Support\Texts::get('pin_erase')" @press="padErase('{{ $field->name }}')" />
-                <native:button class="flex-1" variant="secondary" size="lg" @press="pad('{{ $field->name }}', '0')">0</native:button>
+                <native:button class="flex-1" variant="secondary" size="lg" @press="pad('{{ $field->name }}', '0')">{{ \Rishadblack\SyllooAppNative\Faces\NativeLook::digits('0') }}</native:button>
                 <native:button class="flex-1" variant="primary" size="lg" icon="check" :disabled="$typed < $pad['min']" :a11y-label="\Rishadblack\SyllooAppBase\Support\Texts::get('pin_ok')" @press="padDone('{{ $field->name }}')" />
             </native:row>
         </native:column>
@@ -78,12 +78,12 @@
 
     @case('select')
         @php($labels = array_map(fn ($option) => is_scalar($option) ? (string) $option : '', $field->options))
-        <native:select class="w-full" :label="$field->label ?? ''" :options="array_values($labels)" :value="$labels[$fields[$field->name] ?? ''] ?? ''"
+        <native:select native:key="field-{{ $field->name }}" class="w-full" :label="$field->label ?? ''" :options="array_values($labels)" :value="$labels[$fields[$field->name] ?? ''] ?? ''"
             :supporting="$supporting" @change="choose('{{ $field->name }}')" />
         @break
 
     @default
-        <native:outlined-text-input class="w-full" :label="$field->label ?? ''"
+        <native:outlined-text-input native:key="field-{{ $field->name }}" class="w-full" :label="$field->label ?? ''"
             :error="$error !== null" :supporting="$supporting"
             :value="$fields[$field->name] ?? ''" _change="__syncProperty('fields.{{ $field->name }}')" sync-mode="debounce" debounce-ms="300" @submit="submit('{{ $field->name }}')" />
 @endswitch

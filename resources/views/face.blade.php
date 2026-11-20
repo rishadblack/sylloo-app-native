@@ -21,7 +21,7 @@
     };
 @endphp
 
-<native:top-bar :title="$header['title']" :subtitle="$modeLabel ?? ''">
+<native:top-bar :title="$header['title']" :subtitle="$modeLabel ?? ''" :back="$back ?? false">
     @if ($screen !== 'about' && NativeRoutes::path('about') !== null)
         <native:top-bar-action id="about" :label="Texts::get('about_title')" icon="info" @tap="openScreen('about')" />
     @endif

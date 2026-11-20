@@ -99,4 +99,13 @@ final class NativeLook
     {
         return 'bg-'.(self::COLOURS[$variant ?? 'secondary'] ?? self::COLOURS['secondary']).'/15';
     }
+
+    /**
+     * Digits as the language writes them, for showing only (the PIN pad's keys: phone check 2026-11-20, they stayed 0–9
+     * in Bangla). The key still sends 0–9.
+     */
+    public static function digits(string $text): string
+    {
+        return app()->getLocale() === 'bn' ? numberEnToBn($text) : $text;
+    }
 }

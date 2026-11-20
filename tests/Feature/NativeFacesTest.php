@@ -168,7 +168,47 @@ describe('Activate', function () {
             ->assertSee('Device activated');
     });
 
+    it('keeps the typed code and the phone\'s name after the office refuses the activation', function (string $code) {
+        TestDevice::bind(activated: false);
+        config(['sylloo-app-base.app.device_name' => 'Samsung SM-G990B2']);
+        $this->office->refuse('activate', $code, 422);
+
+        Native::test(Faces\Activate::class)
+            ->assertElement('outlined_text_input', fn ($node) => ($node['props']['value'] ?? null) === 'Samsung SM-G990B2')
+            ->input("__syncProperty('fields.code')", '1234-5678-1234-5678')
+            ->tap('Activate this device')
+            ->assertSet('fields.code', '1234-5678-1234-5678')
+            ->assertSet('fields.device_name', 'Samsung SM-G990B2')
+            ->assertElement('outlined_text_input', fn ($node) => ($node['props']['value'] ?? null) === '1234-5678-1234-5678')
+            ->assertElement('outlined_text_input', fn ($node) => ($node['props']['value'] ?? null) === 'Samsung SM-G990B2');
+    })->with(['invalid_code', 'plan_ended']);
+
+    it('keeps each field the same node when a notice comes above it, so the phone keeps what was typed', function () {
+        TestDevice::bind(activated: false);
+        $this->office->refuse('activate', 'plan_ended', 403);
+        $ids = [];
+        $note = function (string $moment) use (&$ids) {
+            return function ($node) use (&$ids, $moment) {
+                if (($node['type'] ?? null) === 'outlined_text_input') {
+                    $ids[$moment][] = $node['id'] ?? null;
+                }
+
+                return true;
+            };
+        };
+
+        Native::test(Faces\Activate::class)
+            ->assertElement('outlined_text_input', $note('before'))
+            ->set('fields.code', '1234-5678-1234-5678')
+            ->tap('Activate this device')
+            ->assertSee('The plan of this business has ended.')
+            ->assertElement('outlined_text_input', $note('after'));
+
+        expect($ids['after'])->toBe($ids['before'])->and($ids['before'])->each->not->toBeNull();
+    });
+
     it('says when a scanned code is not an activation code, and leaves a cancelled scan alone', function () {
+
         TestDevice::bind(activated: false);
         ScanQr::addTo(app(NativePieces::class));
         bindScanner();
@@ -379,6 +419,15 @@ describe('the other screens', function () {
         expect(nativeOffer($native))->toEqual(baseOffer($screen, $native->get('state')))
             ->and(nativeOffer($native)['actions'])->toBe(['update_now'])
             ->and(webOffer($web, $screen)['actions'])->toBe(['update_now']);
+    });
+
+    it('has a back arrow on the screens opened on top, not on the steps', function () {
+        TestDevice::bind();
+
+        Native::test(Faces\Businesses::class)->assertElement('native_root_stack', fn ($node) => ($node['props']['back'] ?? false) === true);
+        Native::test(Faces\About::class)->assertElement('native_root_stack', fn ($node) => ($node['props']['back'] ?? false) === true);
+        Native::test(Faces\Activate::class)->assertElement('native_root_stack', fn ($node) => ($node['props']['back'] ?? false) === true);
+        Native::test(Faces\SignIn::class)->assertElement('native_root_stack', fn ($node) => ($node['props']['back'] ?? false) === false);
     });
 
     it('opens About and Language from the top bar', function () {
