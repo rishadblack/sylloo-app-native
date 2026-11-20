@@ -4,6 +4,7 @@ namespace Rishadblack\SyllooAppNative\Commands;
 
 use Native\Mobile\Plugins\Commands\NativePluginHookCommand;
 use Rishadblack\SyllooAppNative\Support\BackupManifest;
+use Rishadblack\SyllooAppNative\Support\BanglaFont;
 use Rishadblack\SyllooAppNative\Support\FeatureManifest;
 use Rishadblack\SyllooAppNative\Support\FirebaseValues;
 
@@ -20,6 +21,8 @@ use Rishadblack\SyllooAppNative\Support\FirebaseValues;
  *   plugins' manifest entries and before Gradle, so its edit is what the APK gets.
  * - App backup off (plan §7.10): `android:allowBackup="false"` and rule files that exclude every domain from the
  *   cloud backup and the device-to-device transfer (Support\BackupManifest).
+ * - The bundled Bangla font (config `sylloo-app-native.bangla_font`): its files into `assets/fonts/`, where the
+ *   native-ui renderer loads fonts by name (Support\BanglaFont); taken out again when off.
  * - The pure-Kotlin JVM tests (`resources/android-tests`) and their shared cases (`tests/Fixtures/window-cases.json`)
  *   go to the native project's unit tests (`gradlew testDebugUnitTest`). They are not app code, so they live outside
  *   `resources/android`.
@@ -45,6 +48,7 @@ class CopyAssetsCommand extends NativePluginHookCommand
         $this->firebase();
         $this->features();
         $this->backupOff();
+        $this->banglaFont();
         $this->jvmTests();
 
         return self::SUCCESS;
@@ -113,6 +117,28 @@ class CopyAssetsCommand extends NativePluginHookCommand
         }
 
         $this->line('sylloo-app-native: app backup off.');
+    }
+
+    protected function banglaFont(): void
+    {
+        $fonts = $this->buildPath().'/app/src/main/assets/fonts';
+
+        foreach (BanglaFont::FILES as $file) {
+            $target = $fonts.'/'.$file;
+
+            if (! BanglaFont::enabled()) {
+                if (is_file($target)) {
+                    @unlink($target);
+                }
+
+                continue;
+            }
+
+            $this->ensureDirectory($fonts);
+            copy(BanglaFont::folder().'/'.$file, $target);
+        }
+
+        $this->line('sylloo-app-native: Bangla font '.(BanglaFont::enabled() ? 'bundled' : 'not bundled').'.');
     }
 
     protected function jvmTests(): void

@@ -386,7 +386,7 @@
         },
         {
             "name": "Share.Send",
-            "android": "com.rishadblack.plugins.sylloo_app_native.ShareFunctions.Send",
+            "android": "com.rishadblack.plugins.sylloo_app_native.FileShareFunctions.Send",
             "android_params": [
                 "context"
             ],

@@ -24,14 +24,36 @@ import org.json.JSONObject
 object SyllooEvents {
     const val NS = "Rishadblack\\SyllooAppNative\\Events\\"
 
+    /** Tries while no native screen session takes events yet (about 5 seconds in all). */
+    const val QUEUE_TRIES = 20
+    const val QUEUE_RETRY_MS = 250L
+
     fun send(event: String, payload: JSONObject) {
         val name = if (event.contains("\\")) event else NS + event
-        Handler(Looper.getMainLooper()).post {
-            try {
-                NativeElementBridge.sendNativeEvent(name, payload.toString())
-            } catch (e: Throwable) {
-                Log.e("SyllooEvents", "Could not send $name: ${e.message}")
+        val json = payload.toString()
+        Handler(Looper.getMainLooper()).post { deliver(name, json, 0) }
+    }
+
+    /**
+     * NativePHP's sendNativeEvent, with the queue write tried again while it is dropped: the queue only takes an event
+     * while a native screen session is live, so an answer that comes at once (Push.Permission already granted, asked
+     * while Sylloo App's Home was still starting) was lost and never reached Laravel. The web sink gets it once.
+     */
+    private fun deliver(name: String, json: String, attempt: Int) {
+        try {
+            val queued = NativeElementBridge.postNativeEventToQueue(name, json)
+
+            if (attempt == 0 && !name.startsWith("__")) {
+                (MainActivity.instance as? NativeElementBridge.WebEventSink)?.onNativeEvent(name, json)
             }
+
+            if (!queued && attempt + 1 < QUEUE_TRIES) {
+                Handler(Looper.getMainLooper()).postDelayed({ deliver(name, json, attempt + 1) }, QUEUE_RETRY_MS)
+            } else if (!queued) {
+                Log.w("SyllooEvents", "No native screen took $name")
+            }
+        } catch (e: Throwable) {
+            Log.e("SyllooEvents", "Could not send $name: ${e.message}")
         }
     }
 

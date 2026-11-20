@@ -111,6 +111,14 @@ return [
     ],
 
     /*
+     * The bundled Bangla font (Noto Sans Bengali Regular and Bold, SIL Open Font License, resources/fonts/): copied into
+     * the APK's `assets/fonts/` by the copy_assets hook, and drawn as the app's default font while the language is
+     * Bangla ({@see \Rishadblack\SyllooAppNative\Support\BanglaFont}; it has no Latin letters, so English keeps
+     * the system font). About 290 KB. A change needs a new build.
+     */
+    'bangla_font' => (bool) env('SYLLOO_NATIVE_BANGLA_FONT', false),
+
+    /*
      * Scan.Keys: how a scanner's typing is told from a person's. Characters at most `gap_ms` apart, ended by Enter, or
      * by `end_ms` of quiet when `end_on_gap`; at least `min_length` characters.
      */

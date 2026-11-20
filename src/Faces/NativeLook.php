@@ -43,9 +43,12 @@ final class NativeLook
         'wifi-off' => 'wifi_off',
     ];
 
-    /** The colour of each base colour word (Tailwind palette names, light and dark readable). */
+    /**
+     * The colour of each base colour word (Tailwind palette names, light and dark readable). Primary is the app's own
+     * theme colour (`theme-primary` of config/native-ui.php: #09556B light, #5CC3DB dark; owner 2026-11-20).
+     */
     public const COLOURS = [
-        'primary' => 'teal-600',
+        'primary' => 'theme-primary',
         'success' => 'green-600',
         'warning' => 'amber-600',
         'danger' => 'red-600',

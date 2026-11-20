@@ -84,7 +84,7 @@ object ShareRules {
  * The answer comes at once: `started`, `not_set_up` (features.share off), `not_allowed`, `not_found`, `too_big` or
  * `failed`. What the person picks in the sheet is not known (Android does not say).
  */
-object ShareFunctions {
+object FileShareFunctions {
     const val SWITCH = "sylloo_feature_share"
     private const val TAG = "SyllooShare"
     private const val DIR = "sylloo-share"

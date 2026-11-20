@@ -1,5 +1,11 @@
 <?php
 
+use Native\Mobile\Events\Concerns\BroadcastsGlobally;
+use Rishadblack\SyllooAppNative\Events\PushPermissionAnswered;
+use Rishadblack\SyllooAppNative\Events\PushTokenAnswered;
+use Rishadblack\SyllooAppNative\Events\UpdateAnswered;
+use Rishadblack\SyllooAppNative\Faces\NativeLook;
+
 /**
  * Manifest and file checks for sylloo-app-native. Run with: ./vendor/bin/pest
  */
@@ -106,4 +112,46 @@ it('is a nativephp-plugin composer package', function () {
 
     expect($composer['type'])->toBe('nativephp-plugin')
         ->and($composer['extra']['nativephp']['manifest'])->toBe('nativephp.json');
+});
+
+it('lets the app\'s own listeners hear the answers it listens for wherever the person is', function () {
+    // NativePHP 4.8 EDGE hands a device event only to the live screen's #[On] handlers unless it is marked; the apps
+    // listen for these with Event::listen (the update answer, the push permission and token).
+    foreach ([
+        UpdateAnswered::class,
+        PushPermissionAnswered::class,
+        PushTokenAnswered::class,
+    ] as $event) {
+        expect(is_subclass_of($event, BroadcastsGlobally::class))->toBeTrue($event);
+    }
+});
+
+it('names its Kotlin bridge objects apart from NativePHP\'s own plugins, so an app can install both', function () {
+    // The generated PluginBridgeFunctionRegistration.kt imports every bridge object by its short name: mobile-share's
+    // com.nativephp.share.ShareFunctions made "ShareFunctions" ambiguous (Sylloo App build, 2026-11-20).
+    $taken = ['ShareFunctions', 'BrowserFunctions', 'CameraFunctions', 'GalleryFunctions', 'NetworkFunctions', 'NativeUIThemeFunctions', 'NativeUITransitionFunctions'];
+
+    $objects = collect($this->manifest['bridge_functions'])
+        ->map(fn (array $function) => explode('.', $function['android'])[count(explode('.', $function['android'])) - 2])
+        ->unique()->values();
+
+    foreach ($objects as $object) {
+        expect($taken)->not->toContain($object)
+            ->and($this->kotlin)->toContain('object '.$object.' {');
+    }
+
+    expect($objects)->toContain('FileShareFunctions');
+});
+
+it('draws the primary colour word in the app\'s own theme colour, light and dark', function () {
+    expect(NativeLook::text('primary'))->toBe('text-theme-primary')
+        ->and(NativeLook::soft('primary'))->toBe('bg-theme-primary/15')
+        ->and(NativeLook::text('success'))->toBe('text-green-600');
+});
+
+it('tries an answer again while no native screen takes events yet, so Laravel hears it', function () {
+    // Push.Permission answered at once (already granted) while Sylloo App's Home was starting: the queue dropped it.
+    expect($this->kotlin)->toContain('NativeElementBridge.postNativeEventToQueue(name, json)')
+        ->and($this->kotlin)->toContain('QUEUE_TRIES')
+        ->and($this->kotlin)->not->toContain('NativeElementBridge.sendNativeEvent(name, payload.toString())');
 });
