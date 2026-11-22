@@ -28,12 +28,36 @@ object PrintRules {
         if (width <= 0 || height <= 0) 1 else Math.round(height.toDouble() * dots / width).toInt().coerceIn(1, MAX_ROWS)
 
     fun copies(value: Number?): Int = (value?.toInt() ?: 1).coerceIn(1, MAX_COPIES)
+
+    /** The most pixels a receipt picture is decoded to (about 64 MB as ARGB). */
+    const val MAX_PICTURE_PIXELS = 16_000_000L
+
+    /**
+     * The power-of-two step a [width] × [height] PNG is decoded at: so it is no wider than twice the paper's [dots] and
+     * has at most [MAX_PICTURE_PIXELS]; null for a picture with no size (audit B7: a large PNG was decoded whole on the
+     * main thread and ended the app).
+     */
+    fun sampleSize(width: Int, height: Int, dots: Int): Int? {
+        if (width <= 0 || height <= 0) return null
+        var step = 1
+        while (width / step > dots * 2 || (width.toLong() / step) * (height.toLong() / step) > MAX_PICTURE_PIXELS) step *= 2
+        return step
+    }
+
+    /**
+     * How much the off-screen page (drawn [widthPx] wide) is scaled so its picture is exactly the paper's [dots] wide:
+     * drawn as vectors at the printer's own size, never a screen-size picture stretched (audit B7: a density-1.0 till
+     * got a blurry 2x upscale).
+     */
+    fun drawScale(widthPx: Int, dots: Int): Float = if (widthPx <= 0) 1f else dots.toFloat() / widthPx
 }
 
 /**
  * Where a printer is (pure, JVM-tested; the PHP twin is `Data\PrinterTarget`):
  * `bt:AA:BB:CC:DD:EE:FF` (a paired Bluetooth printer), `usb:0416:5011` (vendor:product, hex), `net:192.168.1.50:9100`
- * (LAN or Wi-Fi; port 9100 when left out).
+ * (LAN or Wi-Fi; port 9100 when left out). A network printer is never this phone itself (`localhost`, `127.…`, `0.…`)
+ * and never on a system port (below [MIN_PORT]): a till's setting can not make it talk to the phone's own services
+ * (audit S4). The address a name resolves to is checked again when the job connects.
  */
 sealed class PrinterTarget {
     data class Bluetooth(val address: String) : PrinterTarget()
@@ -48,6 +72,7 @@ sealed class PrinterTarget {
 
     companion object {
         const val DEFAULT_PORT = 9100
+        const val MIN_PORT = 1024
         private val MAC = Regex("^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
         private val USB = Regex("^([0-9a-f]{4}):([0-9a-f]{4})$")
         private val HOST = Regex("^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
@@ -69,10 +94,14 @@ sealed class PrinterTarget {
         private fun network(rest: String): Network? {
             val host = if (rest.contains(':')) rest.substringBeforeLast(':') else rest
             val port = if (rest.contains(':')) rest.substringAfterLast(':') else DEFAULT_PORT.toString()
-            if (!HOST.matches(host) || !PORT.matches(port)) return null
+            if (!HOST.matches(host) || !PORT.matches(port) || isThisDevice(host)) return null
             val number = port.toInt()
-            return if (number in 1..65535) Network(host, number) else null
+            return if (number in MIN_PORT..65535) Network(host, number) else null
         }
+
+        /** `localhost`, `….localhost`, or an IPv4 address of this device (`127.…`) or of none (`0.…`). */
+        fun isThisDevice(host: String): Boolean =
+            host == "localhost" || host.endsWith(".localhost") || Regex("^(127|0)(\\.[0-9]{1,3}){0,3}$").matches(host)
     }
 }
 

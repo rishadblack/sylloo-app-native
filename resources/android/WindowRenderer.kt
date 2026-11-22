@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
@@ -19,6 +20,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -63,6 +65,7 @@ object WindowRenderer {
             hosts = node.props.getStringList("hosts"),
             paths = node.props.getStringList("paths"),
             allowHttp = node.props.getBool("allow_http", false),
+            officePort = node.props.getInt("office_port", 0),
             keepAlivePath = node.props.getString("keep_alive_path", ""),
             keepAliveSeconds = node.props.getInt("keep_alive_seconds", 240).coerceAtLeast(30),
             nodeId = node.id,
@@ -103,29 +106,26 @@ object WindowRenderer {
 
         AndroidView(
             modifier = modifier.clipToBounds(),
+            // The web view sits in a box, so a new one can take its place when its renderer is gone (audit B5).
             factory = { context ->
-                val webView = WebView(context)
-                webView.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                holder.attach(webView)
-                if (WindowFilter.decide(src, config.hosts, listOf("/"), config.allowHttp, false) == WindowDecision.SHOW) {
-                    webView.tag = src
-                    webView.loadUrl(src)
-                }
-                webView
+                val box = FrameLayout(context)
+                holder.box = box
+                holder.fresh(context, src)
+                box
             },
-            update = { webView ->
+            update = { _ ->
                 holder.config = config
-                if (webView.tag != src && WindowFilter.decide(src, config.hosts, listOf("/"), config.allowHttp, false) == WindowDecision.SHOW) {
+                val webView = holder.view
+                if (webView != null && webView.tag != src && WindowFilter.decide(src, config.hosts, listOf("/"), config.allowHttp, false, officePort = config.officePort) == WindowDecision.SHOW) {
                     webView.tag = src
+                    holder.ticket(src)
                     webView.loadUrl(src)
                 }
             },
-            onRelease = { webView ->
+            onRelease = { _ ->
+                holder.view?.let { WindowHolder.drop(it) }
                 holder.detach()
-                webView.stopLoading()
-                webView.webViewClient = WebViewClient()
-                webView.webChromeClient = null
-                webView.destroy()
+                holder.box = null
             }
         )
     }
@@ -135,6 +135,8 @@ data class WindowConfig(
     val hosts: List<String>,
     val paths: List<String>,
     val allowHttp: Boolean,
+    /** The office's own port (0: none): the only port the window shows (audit S1). */
+    val officePort: Int = 0,
     val keepAlivePath: String,
     val keepAliveSeconds: Int,
     val nodeId: Int,
@@ -151,11 +153,22 @@ class WindowHolder {
     companion object {
         /** The `ended` text when the member used the page's own Sign out. */
         const val SIGNED_OUT = "signed_out"
+
+        fun drop(webView: WebView) {
+            webView.stopLoading()
+            webView.webViewClient = WebViewClient()
+            webView.webChromeClient = null
+            webView.destroy()
+        }
     }
 
 
     var view: WebView? = null
+    var box: FrameLayout? = null
     var config: WindowConfig? = null
+    /** The window's first address (the ticket), and when renderers were lost (at most 3 a minute are replaced). */
+    private var firstSrc: String? = null
+    private val lost = ArrayList<Long>()
     var onHistory: (Boolean) -> Unit = {}
     private var lastKeepAlive = 0L
     private val main = Handler(Looper.getMainLooper())
@@ -185,7 +198,7 @@ class WindowHolder {
         webView.webChromeClient = Chrome()
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             val cfg = config ?: return@setDownloadListener
-            when (WindowFilter.decide(url, cfg.hosts, listOf("/"), cfg.allowHttp, false)) {
+            when (WindowFilter.decide(url, cfg.hosts, listOf("/"), cfg.allowHttp, false, officePort = cfg.officePort)) {
                 WindowDecision.SHOW -> WindowDownloads.download(webView.context, url, userAgent, contentDisposition, mimeType, null)
                 WindowDecision.LEAVE -> send(cfg.onLeave, url)
                 else -> {}
@@ -199,13 +212,53 @@ class WindowHolder {
         view = null
     }
 
+    /** A new ticket address: the one a new web view opens after a lost renderer. */
+    fun ticket(src: String) {
+        firstSrc = src
+    }
+
+    /** A new web view in the box, loading [src] when the window may show it. */
+    fun fresh(context: android.content.Context, src: String) {
+        val cfg = config ?: return
+        val webView = WebView(context)
+        webView.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        attach(webView)
+        box?.addView(webView)
+        if (firstSrc == null) firstSrc = src
+        if (WindowFilter.decide(src, cfg.hosts, listOf("/"), cfg.allowHttp, false, officePort = cfg.officePort) == WindowDecision.SHOW) {
+            webView.tag = firstSrc
+            webView.loadUrl(src)
+        }
+    }
+
+    /**
+     * The page's renderer crashed or was killed for memory: without this answer Android ends the whole app (audit B5).
+     * The dead view is dropped and a new one opens the last page the window showed (or the ticket address); after 3
+     * in a minute the window stops trying and tells the screen (`on_failed` with `renderer_gone`).
+     */
+    fun rendererGone(dead: WebView) {
+        val last = dead.url
+        if (box != null) box?.removeView(dead)
+        drop(dead)
+        if (view === dead) view = null
+        val cfg = config ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (!WindowFilter.mayRecover(lost, now)) {
+            send(cfg.onFailed, "renderer_gone")
+            return
+        }
+        lost.add(now)
+        val again = last?.takeIf { WindowFilter.mayShow(it, cfg.hosts, cfg.paths, cfg.allowHttp, officePort = cfg.officePort) } ?: firstSrc ?: return
+        box?.context?.let { fresh(it, again) }
+    }
+
     /**
      * The page scripts and the one message channel, both only for the business's own origins (androidx.webkit). Older
      * web views without these features get neither: no in-app print or page-made downloads, nothing else changes.
      */
     private fun installPageScripts(webView: WebView) {
         val cfg = config ?: return
-        val origins = WindowFilter.origins(cfg.hosts, cfg.allowHttp)
+        val origins = WindowFilter.origins(cfg.hosts, cfg.allowHttp, officePort = cfg.officePort)
         if (origins.isEmpty()) return
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
@@ -223,14 +276,14 @@ class WindowHolder {
         val cfg = config ?: return
         val message = try { JSONObject(data ?: return) } catch (e: Exception) { return }
         val current = webView.url ?: return
-        if (!WindowFilter.mayShow(current, cfg.hosts, cfg.paths, cfg.allowHttp)) return
+        if (!WindowFilter.mayShow(current, cfg.hosts, cfg.paths, cfg.allowHttp, officePort = cfg.officePort)) return
 
         when (message.optString("type")) {
             "print" -> WindowPrint.printWindow(webView, message.optString("title"))
             "print_page" -> {
                 val url = message.optString("url")
                 val sameHost = Uri.parse(url).host.equals(origin.host, ignoreCase = true)
-                if (sameHost && WindowFilter.mayShow(url, cfg.hosts, cfg.paths, cfg.allowHttp)) {
+                if (sameHost && WindowFilter.mayShow(url, cfg.hosts, cfg.paths, cfg.allowHttp, officePort = cfg.officePort)) {
                     WindowPrint.printPage(webView.context, url, message.optString("title"))
                 }
             }
@@ -247,7 +300,7 @@ class WindowHolder {
 
         main.post {
             val current = webView.url ?: return@post
-            if (!WindowFilter.mayShow(current, cfg.hosts, cfg.paths, cfg.allowHttp)) return@post
+            if (!WindowFilter.mayShow(current, cfg.hosts, cfg.paths, cfg.allowHttp, officePort = cfg.officePort)) return@post
             lastKeepAlive = now
             val path = JSONObject.quote(cfg.keepAlivePath)
             webView.evaluateJavascript(
@@ -287,7 +340,7 @@ class WindowHolder {
 
     /** What the window does with an address it does not show; the same ended / sign-out is told once (within 2 s). */
     private fun act(view: WebView, cfg: WindowConfig, url: String, isRedirect: Boolean) {
-        val decision = WindowFilter.decide(url, cfg.hosts, cfg.paths, cfg.allowHttp, isRedirect)
+        val decision = WindowFilter.decide(url, cfg.hosts, cfg.paths, cfg.allowHttp, isRedirect, officePort = cfg.officePort)
         when (WindowFilter.afterSignOut(decision, sinceSignOut())) {
             WindowDecision.LEAVE -> leave(view, url)
             WindowDecision.ENDED -> endOnce(cfg, url)
@@ -316,7 +369,7 @@ class WindowHolder {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val cfg = config
             if (cfg != null && request.isForMainFrame &&
-                WindowFilter.decide(request.url.toString(), cfg.hosts, cfg.paths, cfg.allowHttp, false) == WindowDecision.SIGN_OUT
+                WindowFilter.decide(request.url.toString(), cfg.hosts, cfg.paths, cfg.allowHttp, false, officePort = cfg.officePort) == WindowDecision.SIGN_OUT
             ) {
                 signOutSentAt = SystemClock.elapsedRealtime()
             }
@@ -329,7 +382,7 @@ class WindowHolder {
             val cfg = config ?: return true
 
             val url = request.url.toString()
-            val decision = WindowFilter.decide(url, cfg.hosts, cfg.paths, cfg.allowHttp, request.isRedirect)
+            val decision = WindowFilter.decide(url, cfg.hosts, cfg.paths, cfg.allowHttp, request.isRedirect, officePort = cfg.officePort)
 
             return when (WindowFilter.afterSignOut(decision, sinceSignOut())) {
                 WindowDecision.SHOW -> false
@@ -346,7 +399,7 @@ class WindowHolder {
             onHistory(view.canGoBack())
             val cfg = config ?: return
             if (url == null || url == "about:blank" || url == view.tag) return
-            if (WindowFilter.decide(url, cfg.hosts, cfg.paths, cfg.allowHttp, true) == WindowDecision.SHOW) return
+            if (WindowFilter.decide(url, cfg.hosts, cfg.paths, cfg.allowHttp, true, officePort = cfg.officePort) == WindowDecision.SHOW) return
 
             view.stopLoading()
             act(view, cfg, url, true)
@@ -355,7 +408,7 @@ class WindowHolder {
         override fun onPageFinished(view: WebView, url: String?) {
             onHistory(view.canGoBack())
             val cfg = config ?: return
-            if (url != null && WindowFilter.mayShow(url, cfg.hosts, cfg.paths, cfg.allowHttp)) send(cfg.onNavigated, url)
+            if (url != null && WindowFilter.mayShow(url, cfg.hosts, cfg.paths, cfg.allowHttp, officePort = cfg.officePort)) send(cfg.onNavigated, url)
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -364,6 +417,11 @@ class WindowHolder {
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (request.isForMainFrame) config?.let { send(it.onFailed, error.errorCode.toString()) }
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
+            main.post { rendererGone(view) }
+            return true
         }
     }
 
@@ -391,9 +449,14 @@ class WindowHolder {
                     }
                 }
 
+                override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail?): Boolean {
+                    v.destroy()
+                    return true
+                }
+
                 private fun open(url: String) {
                     val cfg = config ?: return
-                    when (WindowFilter.decide(url, cfg.hosts, cfg.paths, cfg.allowHttp, false)) {
+                    when (WindowFilter.decide(url, cfg.hosts, cfg.paths, cfg.allowHttp, false, officePort = cfg.officePort)) {
                         WindowDecision.SHOW -> view.loadUrl(url)
                         WindowDecision.LEAVE -> leave(view, url)
                         else -> {}

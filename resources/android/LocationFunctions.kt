@@ -29,9 +29,19 @@ object LocationRules {
     /** A fix made after the press (its own running-timer stamp not older than the request, one second of slack). */
     fun isFresh(fixElapsedMs: Long, requestedAtElapsedMs: Long): Boolean = fixElapsedMs >= requestedAtElapsedMs - 1_000L
 
-    /** Whether fix a beats fix b: more accurate; a GPS fix beats a network one of the same accuracy. */
-    fun better(aAccuracy: Float, aGps: Boolean, bAccuracy: Float, bGps: Boolean): Boolean =
-        aAccuracy < bAccuracy || (aAccuracy == bAccuracy && aGps && !bGps)
+    /** A GPS fix worse than this loses to a better network fix (it is no use for the place). */
+    const val GPS_USEFUL_M = 100f
+
+    /**
+     * Whether fix a beats fix b. A useful GPS fix (within [GPS_USEFUL_M]) beats a network one whatever their accuracy
+     * numbers: only its time is satellite time, the time proof (audit B10: an earlier network fix with a smaller
+     * number kept the reading, and the satellite time was dropped). Otherwise the more accurate one, GPS on a tie.
+     */
+    fun better(aAccuracy: Float, aGps: Boolean, bAccuracy: Float, bGps: Boolean): Boolean = when {
+        aGps && !bGps && aAccuracy <= GPS_USEFUL_M -> true
+        bGps && !aGps && bAccuracy <= GPS_USEFUL_M -> false
+        else -> aAccuracy < bAccuracy || (aAccuracy == bAccuracy && aGps && !bGps)
+    }
 }
 
 /**
@@ -89,30 +99,44 @@ object LocationFunctions {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     val signal = CancellationSignal()
                     signals.add(signal)
-                    manager.getCurrentLocation(provider, signal, ContextCompat.getMainExecutor(context)) { location -> take(location) }
-                } else {
-                    val listener = object : LocationListener {
-                        override fun onLocationChanged(location: Location) = take(location)
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-
-                        override fun onProviderEnabled(provider: String) {}
-
-                        override fun onProviderDisabled(provider: String) {}
+                    manager.getCurrentLocation(provider, signal, ContextCompat.getMainExecutor(context)) { location ->
+                        // Android hands back its cached fix when one is a few seconds old (a second punch soon after
+                        // the first), which is older than the ask and so refused; then listen for a new one instead of
+                        // waiting for the time-out (audit H6).
+                        if (!take(location) && !done) listen(provider)
                     }
-                    listeners.add(listener)
-                    manager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
+                } else {
+                    listen(provider)
                 }
             }
 
             handler.postDelayed({ finish(if (best != null) "ok" else "timeout") }, timeoutMs)
         }
 
-        private fun take(location: Location?) {
-            if (done || location == null) return
+        /** Every new fix of the provider until the reading is done. */
+        @SuppressLint("MissingPermission")
+        private fun listen(provider: String) {
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    take(location)
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+
+                override fun onProviderEnabled(provider: String) {}
+
+                override fun onProviderDisabled(provider: String) {}
+            }
+            listeners.add(listener)
+            runCatching { manager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper()) }
+        }
+
+        /** Whether the fix was taken (fresh); a null, stale or late one is not. */
+        private fun take(location: Location?): Boolean {
+            if (done || location == null) return false
             val fixElapsedMs = location.elapsedRealtimeNanos / 1_000_000L
-            if (!LocationRules.isFresh(fixElapsedMs, requestedAt)) return
+            if (!LocationRules.isFresh(fixElapsedMs, requestedAt)) return false
 
             val current = best
             val isGps = location.provider == LocationManager.GPS_PROVIDER
@@ -121,6 +145,7 @@ object LocationFunctions {
             }
 
             if (isGps) finish("ok")
+            return true
         }
 
         private fun finish(status: String) {

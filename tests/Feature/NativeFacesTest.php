@@ -2,6 +2,7 @@
 
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Sleep;
+use Native\Mobile\Attributes\Poll;
 use Native\Mobile\Edge\Element;
 use Native\Mobile\Edge\Elements\Column;
 use Native\Mobile\Edge\NativeComponent;
@@ -13,6 +14,9 @@ use Rishadblack\SyllooAppBase\Pin\Presence;
 use Rishadblack\SyllooAppBase\Screens\Handover;
 use Rishadblack\SyllooAppBase\Screens\Hooks;
 use Rishadblack\SyllooAppBase\Screens\Question;
+use Rishadblack\SyllooAppBase\Screens\ScreenState;
+use Rishadblack\SyllooAppBase\Screens\ScreenView;
+use Rishadblack\SyllooAppBase\Screens\SignInScreen;
 use Rishadblack\SyllooAppBase\Testing\PretendOffice;
 use Rishadblack\SyllooAppBase\Testing\RecordingBrowser;
 use Rishadblack\SyllooAppBase\Testing\TestDevice;
@@ -261,6 +265,20 @@ describe('Sign in', function () {
         $face->firePolls()->assertReplacedWith('/create-pin');
     });
 
+    it('builds the view once per poll tick and wakes every 2 seconds (audit P1)', function () {
+        TestDevice::bind();
+        app()->bind(SignInScreen::class, CountingSignInScreen::class);
+
+        $face = Native::test(Faces\SignIn::class)->tap('Sign in with browser');
+        $this->office->pending();
+        $face->firePolls();                    // asks the office (an action of its own)
+        CountingSignInScreen::$views = 0;
+        $face->firePolls();                    // a tick that waits: one view for the tick and the new frame
+
+        expect(CountingSignInScreen::$views)->toBe(1)
+            ->and((new ReflectionMethod(Faces\SignIn::class, 'tick'))->getAttributes(Poll::class)[0]->newInstance()->ms)->toBe(2000);
+    });
+
     it('asks the office at once when the browser hands back', function () {
         TestDevice::bind();
 
@@ -290,6 +308,7 @@ describe('PIN', function () {
         $device = TestDevice::bind();
         $member = $device->addMember(pin: null);
         Handover::put('member', $member->memberKey());
+        Handover::put(Handover::CREATE_PIN_FOR, $member->memberKey());
 
         Native::test(Faces\CreatePin::class)
             ->set('fields.pin', '1357')
@@ -331,6 +350,31 @@ describe('PIN', function () {
         }
 
         $face->assertReplacedWith('/');
+    });
+
+    it('keeps the pad where it was after a wrong PIN: the error has its own slot from the start', function () {
+        config(['sylloo-app-native.screens.pin_pad.max' => 4]);
+        Handover::put('member', TestDevice::bind()->addMember()->memberKey());
+        $columns = [];
+        $count = function (string $moment) use (&$columns) {
+            return function ($node) use (&$columns, $moment) {
+                if (($node['type'] ?? null) === 'column') {
+                    $columns[$moment] = ($columns[$moment] ?? 0) + 1;
+                }
+
+                return true;
+            };
+        };
+
+        $face = Native::test(Faces\Pin::class)->assertElement('column', $count('before'));
+
+        foreach (str_split('2468') as $digit) {
+            $face->call('pad', 'pin', $digit);
+        }
+
+        $face->assertSee('tries left')->assertElement('column', $count('after'));
+
+        expect($columns['after'])->toBe($columns['before']);
     });
 
     it('erases the last digit', function () {
@@ -525,4 +569,17 @@ function bindScanner(): object
     app()->instance(QrScanner::class, $scanner);
 
     return $scanner;
+}
+
+/** Sign in that counts how often its view is built. */
+class CountingSignInScreen extends SignInScreen
+{
+    public static int $views = 0;
+
+    public function view(ScreenState $state): ScreenView
+    {
+        static::$views++;
+
+        return parent::view($state);
+    }
 }

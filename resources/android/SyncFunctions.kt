@@ -36,7 +36,32 @@ object SyncRules {
         return if (COMMAND.matches(name)) name else null
     }
 
-    /** WorkManager's shortest period is 15 minutes; 0 or less = no repeating run. */
+    /** Runs that ended with no answer line (PHP stopped with a fatal error) are tried this often, then given up. */
+    const val MAX_SILENT_TRIES = 5
+
+    /**
+     * How a run ended, from the command's output: `RETRY` (the command asks to be run again), `DONE` / `NOTHING`
+     * (finished), else the command never reached its last line, so the run is tried again a few times and then given
+     * up: `retry` | `success` | `failure`. Audit B4: anything without RETRY counted as sent, a fatal error too.
+     */
+    fun outcome(output: String?, attempt: Int): String {
+        val lines = (output ?: "").lines().map { it.trim() }
+        return when {
+            "RETRY" in lines -> "retry"
+            "DONE" in lines || "NOTHING" in lines -> "success"
+            attempt + 1 < MAX_SILENT_TRIES -> "retry"
+            else -> "failure"
+        }
+    }
+
+    /**
+     * The policy for a new one-time run while [states] (WorkManager states of the waiting one) exist: a run waiting
+     * for its backoff or the network is replaced, so a wake-up starts as soon as the phone is online (audit B4: KEEP
+     * dropped it); a running one gets another run after it; none: a new one.
+     */
+    fun policy(states: List<String>): String = if ("RUNNING" in states) "append" else "replace"
+
+    /** WorkManager's shortest period is 15 minutes; 0 or less = no repeating run (and a repeating one stops). */
     fun periodMinutes(value: Number?): Long {
         val minutes = value?.toLong() ?: 0L
         return if (minutes <= 0L) 0L else minutes.coerceIn(15L, 24L * 60L)
@@ -65,9 +90,15 @@ object SyncFunctions {
             val input = Data.Builder().putString("command", command).build()
             val manager = WorkManager.getInstance(context.applicationContext)
 
+            val states = try {
+                manager.getWorkInfosForUniqueWork(ONCE).get(2, TimeUnit.SECONDS).map { it.state.name }
+            } catch (e: Exception) {
+                emptyList()
+            }
+
             manager.enqueueUniqueWork(
                 ONCE,
-                ExistingWorkPolicy.KEEP,
+                if (SyncRules.policy(states) == "append") ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<SendWaitingWorker>()
                     .setConstraints(online)
                     .setInputData(input)
@@ -84,6 +115,8 @@ object SyncFunctions {
                         .setInputData(input)
                         .build()
                 )
+            } else {
+                manager.cancelUniqueWork(REPEAT)
             }
 
             return BridgeResponse.success(mapOf("scheduled" to true, "command" to command, "period_minutes" to period))
@@ -126,7 +159,11 @@ class SendWaitingWorker(context: Context, params: WorkerParameters) : CoroutineW
                 try {
                     val output = bridge.nativeEphemeralArtisan("$command --no-interaction")
                     Log.i(TAG, "Sent what waits: ${output.take(200)}")
-                    if (output.contains("RETRY")) Result.retry() else Result.success()
+                    when (SyncRules.outcome(output, runAttemptCount)) {
+                        "success" -> Result.success()
+                        "retry" -> Result.retry()
+                        else -> Result.failure()
+                    }
                 } finally {
                     bridge.nativeEphemeralShutdown()
                 }

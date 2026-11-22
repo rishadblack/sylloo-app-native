@@ -52,7 +52,12 @@ it('turns the shortcut on only after the phone\'s own prompt said yes', function
     $face->emitNative(LockAnswered::class, ['status' => 'cancelled', 'id' => Fingerprint::TURN_ON_ID]);
     expect(Fingerprint::isOn())->toBeFalse();
 
-    $face->emitNative(LockAnswered::class, ['status' => 'ok', 'id' => Fingerprint::TURN_ON_ID])
+    // The cancelled prompt is closed: a later yes counts only for a prompt opened again.
+    $face->emitNative(LockAnswered::class, ['status' => 'ok', 'id' => Fingerprint::TURN_ON_ID]);
+    expect(Fingerprint::isOn())->toBeFalse();
+
+    $face->call('piece', 'fingerprint_on')
+        ->emitNative(LockAnswered::class, ['status' => 'ok', 'id' => Fingerprint::TURN_ON_ID])
         ->assertSee('Stop using fingerprint');
     expect(Fingerprint::isOn())->toBeTrue();
 });
@@ -70,9 +75,40 @@ it('opens the lock with the fingerprint of a person who chose it, and only with 
     $this->bridge->assertCalled('Lock.Prompt', fn (array $params) => $params['id'] === Fingerprint::UNLOCK_ID);
 
     Native::test(Faces\Lock::class)
+        ->call('piece', 'fingerprint_unlock')
         ->emitNative(LockAnswered::class, ['status' => 'ok', 'id' => Fingerprint::UNLOCK_ID])
         ->assertReplacedWith('/');
     expect(app(Presence::class)->isLocked())->toBeFalse();
+});
+
+it('takes no bare yes: an answer counts only for a prompt this app opened, once, and not after two minutes (audit S2)', function () {
+    $this->choices->set(app(DeviceEntries::class)->current()->id, $this->member->memberKey(), true);
+
+    Native::test(Faces\Lock::class)
+        ->emitNative(LockAnswered::class, ['status' => 'ok', 'id' => Fingerprint::UNLOCK_ID])
+        ->assertNoNavigation();
+    expect(app(Presence::class)->isLocked())->toBeTrue();
+
+    $face = Native::test(Faces\Lock::class)->call('piece', 'fingerprint_unlock');
+    $this->travel(Fingerprint::ANSWER_SECONDS + 1)->seconds();
+    $face->emitNative(LockAnswered::class, ['status' => 'ok', 'id' => Fingerprint::UNLOCK_ID])->assertNoNavigation();
+    expect(app(Presence::class)->isLocked())->toBeTrue();
+
+    // A prompt to turn it on can not unlock (another id).
+    session()->put(Fingerprint::ASKED_KEY, ['id' => Fingerprint::TURN_ON_ID, 'at' => now()->timestamp]);
+    Native::test(Faces\Lock::class)
+        ->emitNative(LockAnswered::class, ['status' => 'ok', 'id' => Fingerprint::UNLOCK_ID])
+        ->assertNoNavigation();
+    expect(app(Presence::class)->isLocked())->toBeTrue();
+});
+
+it('never turns the shortcut on on a locked phone (audit S2)', function () {
+    app(Presence::class)->lock();
+    session()->put(Fingerprint::ASKED_KEY, ['id' => Fingerprint::TURN_ON_ID, 'at' => now()->timestamp]);
+
+    Native::test(Faces\Lock::class)->emitNative(LockAnswered::class, ['status' => 'ok', 'id' => Fingerprint::TURN_ON_ID]);
+
+    expect(Fingerprint::isOn())->toBeFalse();
 });
 
 it('shows no shortcut to a person who did not choose it, or when the phone cannot do it, and a yes then opens nothing', function () {
@@ -87,4 +123,16 @@ it('shows no shortcut to a person who did not choose it, or when the phone canno
 
     Native::test(Faces\Lock::class)->assertDontSee('Use fingerprint');
     Native::test(Faces\PinSettings::class)->assertDontSee('Use fingerprint next time');
+});
+
+it('asks the phone once, not for every PIN digit (audit P2)', function () {
+    $this->choices->set(app(DeviceEntries::class)->current()->id, $this->member->memberKey(), true);
+
+    $face = Native::test(Faces\Lock::class)->assertSee('Use fingerprint');
+    foreach (['1', '2', '3'] as $digit) {
+        $face->call('pad', 'pin', $digit);
+    }
+
+    $this->bridge->assertCalledTimes('Lock.Status', 1);
+    expect(Fingerprint::shows())->toBeTrue();
 });

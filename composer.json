@@ -13,9 +13,9 @@
     ],
     "require": {
         "php": "^8.3",
-        "nativephp/mobile": "^4.8",
+        "nativephp/mobile": "~4.8.0",
         "nativephp/mobile-ui": "^0.10.0",
-        "rishadblack/sylloo-app-base": "^1.2"
+        "rishadblack/sylloo-app-base": "^1.2.1"
     },
     "require-dev": {
         "laravel/pint": "^1.20",

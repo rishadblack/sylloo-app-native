@@ -1,5 +1,5 @@
 {
-  "_about": "The cloud window's address cases, checked by both WindowRules::mayShow() / WindowSession::decide() (PHP, tests/Feature/WindowTest.php) and WindowFilter (Kotlin, resources/android-tests/WindowFilterTest.kt). Change both rules together.",
+  "_about": "The cloud window's address cases, checked by both WindowRules::mayShow() / WindowSession::decide() (PHP, tests/Feature/WindowTest.php) and WindowFilter (Kotlin, resources/android-tests/WindowFilterTest.kt). Change both rules together. A case may name `office_port` (the port of erp.base_url; none when left out).",
   "cases": [
     {
       "name": "a member page",
@@ -652,6 +652,134 @@
       "show": false,
       "decide": "leave",
       "decide_redirect": "leave"
+    },
+    {
+      "name": "a port the office does not use",
+      "url": "https://demo.sylloo.app:8443/member/dashboard",
+      "hosts": [
+        "demo.sylloo.app",
+        "practice.sylloo.app"
+      ],
+      "paths": [
+        "/member",
+        "/livewire",
+        "/build",
+        "/storage",
+        "/docs",
+        "/theme/locale",
+        "/favicon.ico"
+      ],
+      "allow_http": false,
+      "show": false,
+      "decide": "leave",
+      "decide_redirect": "ended"
+    },
+    {
+      "name": "the scheme's own port counts as none",
+      "url": "https://demo.sylloo.app:443/member/dashboard",
+      "hosts": [
+        "demo.sylloo.app",
+        "practice.sylloo.app"
+      ],
+      "paths": [
+        "/member",
+        "/livewire",
+        "/build",
+        "/storage",
+        "/docs",
+        "/theme/locale",
+        "/favicon.ico"
+      ],
+      "allow_http": false,
+      "show": true,
+      "decide": "show",
+      "decide_redirect": "show"
+    },
+    {
+      "name": "the office's own port",
+      "url": "https://demo.sylloo.app:8443/member/dashboard",
+      "hosts": [
+        "demo.sylloo.app",
+        "practice.sylloo.app"
+      ],
+      "paths": [
+        "/member",
+        "/livewire",
+        "/build",
+        "/storage",
+        "/docs",
+        "/theme/locale",
+        "/favicon.ico"
+      ],
+      "allow_http": false,
+      "show": true,
+      "decide": "show",
+      "decide_redirect": "show",
+      "office_port": 8443
+    },
+    {
+      "name": "another port than the office's",
+      "url": "https://demo.sylloo.app:9000/member/dashboard",
+      "hosts": [
+        "demo.sylloo.app",
+        "practice.sylloo.app"
+      ],
+      "paths": [
+        "/member",
+        "/livewire",
+        "/build",
+        "/storage",
+        "/docs",
+        "/theme/locale",
+        "/favicon.ico"
+      ],
+      "allow_http": false,
+      "show": false,
+      "decide": "leave",
+      "decide_redirect": "ended",
+      "office_port": 8443
+    },
+    {
+      "name": "a link with | { } ^ or a backtick in its query (audit B6)",
+      "url": "https://demo.sylloo.app/member/sales?filter={a|b}^`x`",
+      "hosts": [
+        "demo.sylloo.app",
+        "practice.sylloo.app"
+      ],
+      "paths": [
+        "/member",
+        "/livewire",
+        "/build",
+        "/storage",
+        "/docs",
+        "/theme/locale",
+        "/favicon.ico"
+      ],
+      "allow_http": false,
+      "show": true,
+      "decide": "show",
+      "decide_redirect": "show"
+    },
+    {
+      "name": "a link with | in its path (audit B6)",
+      "url": "https://demo.sylloo.app/member/files/a|b.pdf",
+      "hosts": [
+        "demo.sylloo.app",
+        "practice.sylloo.app"
+      ],
+      "paths": [
+        "/member",
+        "/livewire",
+        "/build",
+        "/storage",
+        "/docs",
+        "/theme/locale",
+        "/favicon.ico"
+      ],
+      "allow_http": false,
+      "show": true,
+      "decide": "show",
+      "decide_redirect": "show"
     }
   ]
 }

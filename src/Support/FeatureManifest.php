@@ -12,7 +12,7 @@ namespace Rishadblack\SyllooAppNative\Support;
  */
 final class FeatureManifest
 {
-    public const FEATURES = ['print', 'scan_keys', 'scan_camera', 'sms_send', 'notice_schedule', 'calls_recent', 'calls_ended', 'calls_recording', 'live', 'share', 'documents', 'display'];
+    public const FEATURES = ['print', 'scan_keys', 'scan_camera', 'sms_send', 'notice_schedule', 'calls_recent', 'calls_ended', 'calls_recording', 'live', 'share', 'documents', 'display', 'location', 'fingerprint', 'app_update'];
 
     public const VALUES_RES = 'values/sylloo_features.xml';
 
@@ -71,6 +71,20 @@ final class FeatureManifest
         'documents' => [],
         // Display.Show draws on a presentation display: no permission (a Presentation is a window of the app's activity).
         'display' => [],
+        // Were in nativephp.json, so every app carried them (audit S6); on by default, an app that never uses one turns
+        // it off. Location.Fix: the fine and coarse location while the app is open (never background location).
+        'location' => [
+            '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
+            '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
+        ],
+        // Lock.Status / Lock.Prompt: the fingerprint or face shortcut of the lock screen.
+        'fingerprint' => [
+            '<uses-permission android:name="android.permission.USE_BIOMETRIC" />',
+        ],
+        // Update.Install: installing the app's own new APK (Android still asks the person once).
+        'app_update' => [
+            '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
+        ],
     ];
 
     /**
@@ -91,7 +105,7 @@ final class FeatureManifest
         ],
         'notice_schedule' => [
             '<receiver android:name="com.rishadblack.plugins.sylloo_app_native.NoticeAlarmReceiver" android:exported="false" />',
-            '<receiver android:name="com.rishadblack.plugins.sylloo_app_native.NoticeRestartReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter></receiver>',
+            '<receiver android:name="com.rishadblack.plugins.sylloo_app_native.NoticeRestartReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /><action android:name="android.intent.action.TIME_SET" /><action android:name="android.intent.action.TIMEZONE_CHANGED" /><action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" /></intent-filter></receiver>',
             '<activity android:name="com.rishadblack.plugins.sylloo_app_native.NoticeOpenActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" />',
             '<activity android:name="com.rishadblack.plugins.sylloo_app_native.NoticeLaterActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" />',
         ],

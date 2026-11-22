@@ -4,8 +4,11 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.nativephp.mobile.bridge.BridgeFunction
 import com.nativephp.mobile.bridge.BridgeResponse
+import com.nativephp.mobile.ui.MainActivity
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -22,10 +25,17 @@ object LiveRules {
     private val HOST = Regex("^[A-Za-z0-9.-]{1,253}$")
     private val KEY = Regex("^[A-Za-z0-9_-]{1,64}$")
     private val CHANNEL = Regex("^private-[A-Za-z0-9_.=@,;-]{1,156}$")
+    private val ORIGIN = Regex("^https?://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$")
 
     const val FIRST_PAUSE_MS = 2_000L
     const val LONGEST_PAUSE_MS = 60_000L
     const val PING_EVERY_MS = 30_000L
+
+    /**
+     * How long the socket stays open while the app is not on screen (audit P4: it pinged every 25-30 s in the
+     * background, all day). It opens again when the app comes back; PHP signs its channels again on LiveConnected.
+     */
+    const val BACKGROUND_CLOSE_MS = 60_000L
 
     /** `wss://host:443/app/<key>?protocol=7…`, or null when a part is not allowed. */
     fun url(scheme: String?, host: String?, port: Number?, key: String?): String? {
@@ -40,6 +50,12 @@ object LiveRules {
 
         return (if (secure) "wss" else "ws") + "://$host:$p/app/$key?protocol=7&client=sylloo-app-native&version=1.0&flash=false"
     }
+
+    /**
+     * The `Origin` header the socket sends: the business's own address (`https://shop.sylloo.app`), which the office's
+     * Reverb checks against its allowed origins. Null (no header) when it is missing or not a bare scheme://host[:port].
+     */
+    fun origin(value: String?): String? = value?.trim()?.lowercase()?.takeIf { ORIGIN.matches(it) }
 
     fun channelAllowed(name: String?): Boolean = name != null && CHANNEL.matches(name)
 
@@ -108,12 +124,51 @@ object LiveFunctions {
     }
 
     @Volatile private var url: String? = null
+    @Volatile private var origin: String? = null
     @Volatile private var socket: WebSocket? = null
     @Volatile private var socketId: String? = null
     @Volatile private var stopped = true
     @Volatile private var attempt = 0
     @Volatile private var openedBefore = false
     private val joined = mutableSetOf<String>()
+
+    /** Closed because the app went to the background; opened again when it comes back. */
+    @Volatile private var paused = false
+    private var watched: Lifecycle? = null
+
+    private val closeInBackground = Runnable {
+        synchronized(LiveFunctions) {
+            if (stopped) return@Runnable
+            paused = true
+            closeSocket()
+        }
+    }
+
+    private val appShown = LifecycleEventObserver { _, event ->
+        when (event) {
+            Lifecycle.Event.ON_STOP -> main.postDelayed(closeInBackground, LiveRules.BACKGROUND_CLOSE_MS)
+            Lifecycle.Event.ON_START -> {
+                main.removeCallbacks(closeInBackground)
+                synchronized(LiveFunctions) {
+                    if (paused && !stopped) {
+                        paused = false
+                        attempt = 0
+                        if (socket == null) open()
+                    }
+                }
+            }
+            else -> {}
+        }
+    }
+
+    /** Follows the app's activity (a new one after Android made it again) to close and open with it. */
+    private fun watchApp() = main.post {
+        val lifecycle = MainActivity.instance?.lifecycle ?: return@post
+        if (watched === lifecycle) return@post
+        watched?.removeObserver(appShown)
+        watched = lifecycle
+        lifecycle.addObserver(appShown)
+    }
 
     private val pinger = object : Runnable {
         override fun run() {
@@ -130,20 +185,25 @@ object LiveFunctions {
             val address = LiveRules.url(parameters["scheme"] as? String, parameters["host"] as? String, parameters["port"] as? Number, parameters["key"] as? String)
                 ?: return BridgeResponse.error("INVALID_PARAMETERS", "Not an allowed socket address")
 
+            val from = LiveRules.origin(parameters["origin"] as? String)
+
             synchronized(LiveFunctions) {
                 val id = socketId
-                if (!stopped && address == url && id != null) {
+                if (!stopped && address == url && from == origin && id != null) {
                     // Already open: PHP (a new screen, a new run) signs the channel again.
                     SyllooEvents.send("LiveConnected", JSONObject().put("socketId", id).put("reconnected", false))
                     return mapOf("status" to "connected", "socket_id" to id)
                 }
                 closeSocket()
                 url = address
+                origin = from
                 stopped = false
+                paused = false
                 attempt = 0
                 openedBefore = false
                 open()
             }
+            watchApp()
 
             return mapOf("status" to "connecting")
         }
@@ -171,6 +231,7 @@ object LiveFunctions {
                 stopped = true
                 closeSocket()
                 url = null
+                origin = null
             }
             return mapOf("status" to "stopped")
         }
@@ -191,7 +252,10 @@ object LiveFunctions {
 
     private fun open() {
         val address = url ?: return
-        socket = client.newWebSocket(Request.Builder().url(address).build(), Listener())
+        val request = Request.Builder().url(address)
+        // Reverb refuses a socket whose Origin is not one of the office's (code 4009): a phone has none of its own.
+        origin?.let { request.header("Origin", it) }
+        socket = client.newWebSocket(request.build(), Listener())
     }
 
     private fun closeSocket() {
@@ -211,7 +275,7 @@ object LiveFunctions {
             if (stopped) return
             SyllooEvents.send("LiveClosed", JSONObject().put("reason", reason))
             val pause = LiveRules.pauseMs(attempt++)
-            main.postDelayed({ synchronized(this) { if (!stopped && socket == null) open() } }, pause)
+            main.postDelayed({ synchronized(this) { if (!stopped && !paused && socket == null) open() } }, pause)
         }
     }
 

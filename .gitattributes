@@ -3,5 +3,7 @@
 /.gitattributes export-ignore
 /.gitignore export-ignore
 /phpunit.xml export-ignore
-/tests export-ignore
-/resources/android-tests export-ignore
+# The build hook copies the JVM tests and their shared cases into the app's native project (audit: they were left out
+# of the package, so the promised `gradlew testDebugUnitTest` had nothing to run).
+/tests/** export-ignore
+/tests/Fixtures/window-cases.json -export-ignore

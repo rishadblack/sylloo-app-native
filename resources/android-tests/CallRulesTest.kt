@@ -87,11 +87,34 @@ class CallRulesTest {
     }
 
     @Test
-    fun withoutKeysNothingIsHandedOver() {
-        val pick = CallRules.pick(listOf(row(1, "01711000111"), row(2, null)), emptySet(), 9, 0, since, 50)
+    fun withoutKeysNothingIsHandedOverAndNothingIsPassedOver() {
+        val pick = CallRules.pick(listOf(row(1, null), row(2, "01711000111"), row(3, null)), emptySet(), 9, 0, since, 50, complete = false)
 
         assertTrue(pick.calls.isEmpty())
-        assertEquals(2L, pick.lastId)
+        // Audit B1: row 2 may be a work call once the keys arrive; only the number-less row before it is passed.
+        assertEquals(1L, pick.lastId)
+        assertFalse(CallRules.complete(emptyList(), emptySet()))
+    }
+
+    @Test
+    fun aCutKeyListStopsTheLastIdBeforeAnUnknownNumberButStillHandsOverTheKnownOnes() {
+        val keys = setOf("711000111")
+        val rows = listOf(row(1, "01711000111"), row(2, "01922333444"), row(3, "01711000111"))
+        val pick = CallRules.pick(rows, keys, 9, 0, since, 50, complete = false)
+
+        assertEquals(2, pick.calls.size)
+        assertEquals(1L, pick.lastId)
+        assertEquals(3L, CallRules.pick(rows, keys, 9, 0, since, 50, complete = true).lastId)
+        assertFalse(CallRules.complete(List(CallRules.MAX_KEYS + 1) { "711000111" }, keys))
+        assertTrue(CallRules.complete(listOf("711000111"), keys))
+    }
+
+    @Test
+    fun twoWakesForOneCallStartOneRun() {
+        assertEquals("keep", CallRules.wakePolicy(listOf("ENQUEUED")))
+        assertEquals("append", CallRules.wakePolicy(listOf("RUNNING")))
+        assertEquals("replace", CallRules.wakePolicy(listOf("SUCCEEDED")))
+        assertEquals("replace", CallRules.wakePolicy(emptyList()))
     }
 
     @Test

@@ -14,6 +14,8 @@ beforeEach(function () {
     BanglaFont::forget();
     $this->build = sys_get_temp_dir().'/sylloo-native-font-'.bin2hex(random_bytes(4));
     mkdir($this->build.'/app/src/main', 0755, true);
+    // The hook needs NativePHP's generated manifest (audit S7: no manifest fails the build).
+    copy(dirname(__DIR__).'/Fixtures/AndroidManifest.xml', $this->build.'/app/src/main/AndroidManifest.xml');
     config()->set('sylloo-app-native.push.google_services', '');
 
     $this->runHook = fn () => expect(Artisan::call('nativephp:sylloo-app-native:copy-assets', [

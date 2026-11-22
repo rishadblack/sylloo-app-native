@@ -8,6 +8,25 @@ import org.junit.Test
 
 /** The app's one line back to the open camera screen (remote-scanner.md §5): colour, one short line, the right screen. */
 class ScanAnswerTest {
+    @Test
+    fun aWaitingAnswerOutlivesTheFragmentThatAsked() {
+        val answers = OneAnswer<String>()
+        val got = ArrayList<String>()
+        answers.wait("cancelled") { got.add("first:$it") }
+        answers.wait("cancelled") { got.add("second:$it") }
+        assertTrue(answers.answer("ok"))
+        assertFalse(answers.answer("again"))
+        assertEquals(listOf("first:cancelled", "second:ok"), got)
+    }
+    @Test
+    fun aCode39CountsOnlyWhenTwoFramesAgree() {
+        val confirm = ScanConfirm()
+        assertTrue(confirm.ok("8901234567890", "ean_13", 0))
+        assertFalse(confirm.ok("ABC-1", "code_39", 100))
+        assertTrue(confirm.ok("ABC-1", "code_39", 300))
+        assertFalse(confirm.ok("ABC-2", "code_39", 400))
+        assertFalse(confirm.ok("ABC-2", "code_39", 2_000))
+    }
 
     @Test
     fun theKindDecidesTheColourAndAnUnknownKindIsOk() {

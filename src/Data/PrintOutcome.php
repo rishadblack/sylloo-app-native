@@ -8,7 +8,7 @@ use Rishadblack\SyllooAppNative\Events\PrintAnswered;
  * The plain outcome of a print job (never an exception). A call answers at once with `started` (the final outcome
  * comes as the event {@see PrintAnswered}) or a refusal; the event carries `printed` (receipt), `opened` (drawer) or a
  * refusal. `reason` says why, as a short code (`feature_off`, `no_bridge`, `target`, `paper`, `empty`, `too_big`,
- * `bluetooth`, `bluetooth_off`, `not_paired`, `not_reachable`, `not_connected`, `usb`, `render`, `io`, …).
+ * `bluetooth`, `bluetooth_off`, `not_paired`, `not_reachable`, `not_connected`, `usb`, `render`, `io`, `timeout` (the printer stopped taking the job), …).
  */
 final readonly class PrintOutcome
 {

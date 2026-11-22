@@ -209,6 +209,28 @@ class BarcodeReader {
 }
 
 /**
+ * A format without a built-in check digit (Code 39) is often misread from one blurred frame: such a code counts only
+ * when the same text was read twice within [windowMs] (audit B8: one frame was enough). Codes with a check (EAN, UPC,
+ * Code 128, QR) count at once. Pure, JVM-tested.
+ */
+class ScanConfirm(private val windowMs: Long = 1_000L) {
+    private var lastText: String? = null
+    private var lastAt = 0L
+
+    fun ok(text: String, format: String, nowMs: Long): Boolean {
+        if (format !in WEAK) return true
+        val again = text == lastText && nowMs - lastAt <= windowMs
+        lastText = text
+        lastAt = nowMs
+        return again
+    }
+
+    companion object {
+        val WEAK = setOf("code_39")
+    }
+}
+
+/**
  * "Many in a row": one item under the camera counts once, however long it is held there. The same code counts again
  * only after it has been out of sight (not read) for [gapMs]: take the item away and show it again, as a shop does to
  * sell two. A different code counts at once. Pure, JVM-tested.

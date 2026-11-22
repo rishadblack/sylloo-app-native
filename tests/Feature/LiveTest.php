@@ -39,6 +39,20 @@ describe('switched on', function () {
         $this->bridge->assertCalled('Live.Start', fn ($p) => $p === ['host' => 'ws.sylloo.app', 'port' => 443, 'scheme' => 'https', 'key' => 'abc']);
     });
 
+    it('sends the business address as the socket origin, and no origin that is not a bare address', function (?string $origin, ?string $sent) {
+        $this->bridge->respondTo('Live.Start', ['status' => 'connecting']);
+
+        app(Live::class)->start(['host' => 'ws.sylloo.app', 'key' => 'abc', 'origin' => $origin]);
+
+        $this->bridge->assertCalled('Live.Start', fn ($p) => ($p['origin'] ?? null) === $sent);
+    })->with([
+        'business address' => ['https://Shop.sylloo.app', 'https://shop.sylloo.app'],
+        'local with port' => ['http://new.localtest.me:8088', 'http://new.localtest.me:8088'],
+        'with a path' => ['https://shop.sylloo.app/pos', null],
+        'not an address' => ['javascript:alert(1)', null],
+        'none' => [null, null],
+    ]);
+
     it('does not ask the phone without a host or key', function () {
         expect(app(Live::class)->start(['host' => null, 'key' => 'abc']))->toBe('failed');
 

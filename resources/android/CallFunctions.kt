@@ -7,10 +7,12 @@ import android.content.Intent
 import android.provider.CallLog
 import android.telephony.TelephonyManager
 import android.util.Log
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -66,6 +68,9 @@ object CallRules {
         .take(MAX_KEYS)
         .toSet()
 
+    /** Whether [keys] is the app's whole list: not empty, and not cut at [MAX_KEYS] (audit B1). */
+    fun complete(values: List<Any?>, keys: Set<String>): Boolean = keys.isNotEmpty() && values.size <= MAX_KEYS
+
     /**
      * in | out from the call list's type: incoming, missed and rejected are `in` (a missed one is 0 seconds: "no
      * answer"), outgoing is `out`. Voicemail, blocked and answered elsewhere are not calls with the person.
@@ -88,10 +93,16 @@ object CallRules {
     /**
      * The work calls among [rows] (read in id order): after [afterId], not before [sinceMs], at most [limit]. The last id
      * read moves on over private calls too, so they are never read again; it stops at the row that did not fit.
+     *
+     * With a [complete] key list only. Without it (the app sent no keys, or more than [MAX_KEYS]) a call to a number
+     * not in the list may still be a work call, so the last id stops before the first such row and it is read again
+     * next time (audit B1: it was passed over for good). The work calls after it are still handed over; the app keeps
+     * each call once by its id.
      */
-    fun pick(rows: List<CallRow>, keys: Set<String>, digits: Int, afterId: Long, sinceMs: Long, limit: Int): CallPick {
+    fun pick(rows: List<CallRow>, keys: Set<String>, digits: Int, afterId: Long, sinceMs: Long, limit: Int, complete: Boolean = true): CallPick {
         val calls = ArrayList<WorkCall>()
         var lastId = afterId
+        var settled = true
         val max = limit.coerceIn(1, MAX_LIMIT)
 
         for (row in rows.sortedBy { it.id }) {
@@ -99,17 +110,30 @@ object CallRules {
 
             val key = key(row.number, digits)
             val direction = direction(row.type)
-            val work = key != null && direction != null && row.dateMs >= sinceMs && keys.contains(key)
+            val possible = key != null && direction != null && row.dateMs >= sinceMs
+            val work = possible && keys.contains(key)
 
             if (work && calls.size >= max) return CallPick(calls, lastId, true)
 
             if (work) {
                 calls.add(WorkCall(callId(row), row.number!!.trim().take(30), key!!, direction!!, row.dateMs, row.durationSeconds.coerceIn(0, 86_400)))
             }
-            lastId = row.id
+            if (possible && !work && !complete) settled = false
+            if (settled) lastId = row.id
         }
 
         return CallPick(calls, lastId, false)
+    }
+
+    /**
+     * How a wake joins the runs of the app's command, from the WorkManager states of the one already there: one
+     * waiting to start already covers this call (`keep`); one running gets one more after it (`append`); none: a new
+     * one (`replace`). Audit P5: the PHONE_STATE wake and the call list trigger each added a run, so PHP booted twice.
+     */
+    fun wakePolicy(states: List<String>): String = when {
+        "RUNNING" in states -> "append"
+        states.any { it == "ENQUEUED" || it == "BLOCKED" } -> "keep"
+        else -> "replace"
     }
 
     /** Whether a phone state change is the end of a call: back to idle after ringing or a call. */
@@ -153,7 +177,8 @@ object CallFunctions {
             val limit = (parameters["limit"] as? Number)?.toInt() ?: 50
 
             return try {
-                val pick = CallRules.pick(CallLogReader.rows(context, afterId, sinceMs), keys, digits, afterId, sinceMs, limit)
+                val complete = CallRules.complete(NoticeRules.list(parameters["keys"]), keys)
+                val pick = CallRules.pick(CallLogReader.rows(context, afterId, sinceMs), keys, digits, afterId, sinceMs, limit, complete)
 
                 BridgeResponse.success(mapOf(
                     "status" to "ok",
@@ -292,11 +317,27 @@ object CallWatch {
         if (!CallFunctions.endedOn(context) || !armed(context)) return
         val command = SyncRules.command(prefs(context).getString("command", null)) ?: return
 
-        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+        val manager = WorkManager.getInstance(context.applicationContext)
+        val states = try {
+            manager.getWorkInfosForUniqueWork(RUN).get(1, TimeUnit.SECONDS).map { it.state.name }
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val policy = when (CallRules.wakePolicy(states)) {
+            "keep" -> ExistingWorkPolicy.KEEP
+            "append" -> ExistingWorkPolicy.APPEND_OR_REPLACE
+            else -> ExistingWorkPolicy.REPLACE
+        }
+
+        // Online only, and tried again after 1, 2, 3… minutes (not doubling up to 5 hours): a call is sent soon or not
+        // at all while the phone has no internet (audit P5).
+        manager.enqueueUniqueWork(
             RUN,
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            policy,
             OneTimeWorkRequestBuilder<SendWaitingWorker>()
                 .setInitialDelay(4, TimeUnit.SECONDS)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 60, TimeUnit.SECONDS)
                 .setInputData(Data.Builder().putString("command", command).build())
                 .build(),
         )

@@ -173,9 +173,26 @@ class ScanKeyGrouperTest {
         val grouper = ScanKeyGrouper(maxLength = 8)
         grouper.type("123456789", 1_000, 2)
 
-        assertEquals(1, grouper.pending)
+        assertEquals(0, grouper.pending)
         assertNull(grouper.key(ScanKeyGrouper.Key.Enter, 1_020).code)
         assertEquals(0, grouper.pending)
+    }
+
+    @Test
+    fun anOverLongScanIsNeverDeliveredAsItsLastCharacters() {
+        // Audit B8: 12 keys with room for 8 came out as the code "9ABC".
+        val grouper = ScanKeyGrouper(maxLength = 8)
+        assertTrue(grouper.type("12345678" + "9ABC", 1_000, 2).all { it.code == null })
+        val enter = grouper.key(ScanKeyGrouper.Key.Enter, 1_030)
+        assertNull(enter.code)
+        assertTrue(enter.consume)
+
+        val quiet = ScanKeyGrouper(maxLength = 8)
+        quiet.type("12345678" + "9ABC", 1_000, 2)
+        assertNull(quiet.flush(2_000))
+
+        grouper.type("5555", 3_000, 2)
+        assertEquals("5555", grouper.key(ScanKeyGrouper.Key.Enter, 3_010).code)
     }
 
     @Test

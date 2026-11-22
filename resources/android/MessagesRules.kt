@@ -155,6 +155,14 @@ object SimChoice {
     /** The SIM in the chosen slot; null when that slot has no SIM now (taken out, switched off). */
     fun pick(sims: List<SimInfo>, slot: Int?): SimInfo? = if (slot == null) null else sims.firstOrNull { it.slot == slot }
 
+    /**
+     * The SIM a one-off Sms.Send uses: the [chosen] slot's only (null when it has none: the SMS is not sent from
+     * another number the person did not choose; audit: it fell back silently), else the phone's default, else the
+     * first.
+     */
+    fun forSend(sims: List<SimInfo>, chosen: Int?, defaultSlot: Int?): SimInfo? =
+        if (chosen != null) pick(sims, chosen) else pick(sims, defaultSlot) ?: sims.firstOrNull()
+
     /** What the accept screen and the ERP show for a SIM: "SIM 1 · Grameenphone" (the operator, never a number). */
     fun label(slot: Int, operator: String?): String {
         val name = operator?.trim()?.take(40).orEmpty()
@@ -489,6 +497,22 @@ object MessagesRules {
 
     /** Minutes between the phone's own checks (the exact alarm): 2 to 60, default 5. Android stretches it in Doze. */
     fun checkMinutes(value: Number?): Long = (value?.toLong() ?: CHECK_MINUTES_DEFAULT).coerceIn(2L, 60L)
+
+    /** The longest wait between the phone's own checks once runs keep finding nothing. */
+    const val IDLE_MAX_MINUTES = 30L
+
+    /**
+     * Minutes to the next own check: [checkMinutes] after a run that sent or failed something, then twice as long
+     * after each run that found nothing, up to [IDLE_MAX_MINUTES] (or [checkMinutes] when that is longer). The wake
+     * push still starts a run at once (audit P3: the phone woke every 5 minutes all day and asked the ERP each time).
+     */
+    fun nextCheckMinutes(checkMinutes: Long, idleRuns: Int): Long {
+        val doubled = checkMinutes shl idleRuns.coerceIn(0, 4)
+        return minOf(doubled, maxOf(checkMinutes, IDLE_MAX_MINUTES))
+    }
+
+    /** Whether a run counts as idle (nothing waited): the waits between checks grow. */
+    fun idle(result: RunResult): Boolean = result.sent == 0 && result.failed == 0 && result.stop == Stop.NOTHING
 
     /** A silent push asks the phone to work: `wake` = `messages` (device-api.md §1.1). */
     fun isWake(data: Map<String, String>): Boolean = data["wake"] == "messages"

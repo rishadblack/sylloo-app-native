@@ -64,14 +64,32 @@ object SyllooEvents {
 }
 
 /**
+ * The one waiting answer of a kind (pure, JVM-tested): a new wait first answers the one before with [cancel]; an
+ * answer goes to the waiting callback once.
+ */
+class OneAnswer<T> {
+    private var callback: ((T) -> Unit)? = null
+
+    @Synchronized
+    fun wait(cancel: T, next: (T) -> Unit) {
+        val before = callback
+        callback = next
+        before?.invoke(cancel)
+    }
+
+    fun answer(value: T): Boolean {
+        val waiting = synchronized(this) { callback.also { callback = null } } ?: return false
+        waiting(value)
+        return true
+    }
+}
+
+/**
  * A headless fragment on NativePHP's activity that asks for runtime permissions and starts screens that answer
  * (the camera, the QR scanner, the file chooser), one request of each kind at a time. Launchers are registered in
  * onCreate, as AndroidX requires.
  */
 class SyllooCoordinator : Fragment() {
-
-    private var permissionCallback: ((Map<String, Boolean>) -> Unit)? = null
-    private var resultCallback: ((ActivityResult) -> Unit)? = null
 
     private lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var resultLauncher: ActivityResultLauncher<Intent>
@@ -79,16 +97,15 @@ class SyllooCoordinator : Fragment() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // The waiting answers live with the app, not with this fragment: when Android makes the activity again (a
+        // Bluetooth scanner connecting, a turn of the screen) a new fragment gets the result, and it must still reach
+        // PHP (audit B9: it went to the old fragment's callback, gone, and PHP waited for good).
         permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-            val callback = permissionCallback
-            permissionCallback = null
-            callback?.invoke(granted)
+            PERMISSIONS.answer(granted)
         }
 
         resultLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val callback = resultCallback
-            resultCallback = null
-            callback?.invoke(result)
+            RESULTS.answer(result)
         }
     }
 
@@ -103,19 +120,21 @@ class SyllooCoordinator : Fragment() {
             return
         }
 
-        permissionCallback?.invoke(emptyMap())
-        permissionCallback = { granted -> callback(missing.all { granted[it] == true || ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) }
+        val app = context.applicationContext
+        PERMISSIONS.wait(emptyMap()) { granted -> callback(missing.all { granted[it] == true || ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED }) }
         permissionLauncher.launch(missing.toTypedArray())
     }
 
     fun startForResult(intent: Intent, callback: (ActivityResult) -> Unit) {
-        resultCallback?.invoke(ActivityResult(android.app.Activity.RESULT_CANCELED, null))
-        resultCallback = callback
+        RESULTS.wait(ActivityResult(android.app.Activity.RESULT_CANCELED, null), callback)
         resultLauncher.launch(intent)
     }
 
     companion object {
         private const val TAG = "SyllooCoordinator"
+
+        private val PERMISSIONS = OneAnswer<Map<String, Boolean>>()
+        private val RESULTS = OneAnswer<ActivityResult>()
 
         fun install(activity: FragmentActivity): SyllooCoordinator {
             val manager = activity.supportFragmentManager

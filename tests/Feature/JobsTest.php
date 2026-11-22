@@ -99,6 +99,24 @@ describe('Lock', function () {
     });
 });
 
+describe('Switched-off jobs (audit S6)', function () {
+    it('never asks the phone for the fingerprint, a location or an install when the app switched them off', function () {
+        config()->set('sylloo-app-native.features.fingerprint', false);
+        config()->set('sylloo-app-native.features.location', false);
+        config()->set('sylloo-app-native.features.app_update', false);
+        $this->bridge->respondTo('Lock.Status', ['status' => 'available'])->respondTo('Lock.Prompt', ['started' => true])
+            ->respondTo('Location.Fix', ['started' => true])->respondTo('Update.Install', ['started' => true]);
+
+        expect(app(Lock::class)->isAvailable())->toBeFalse()
+            ->and(app(Lock::class)->prompt('Unlock'))->toBeFalse()
+            ->and(app(Location::class)->fix(10, 'p1'))->toBeFalse()
+            ->and(app(Update::class)->install('https://github.com/rishadblack/x/releases/download/v1/app.apk', str_repeat('ab', 32)))->toBeFalse();
+
+        $this->bridge->assertNotCalled('Lock.Status')->assertNotCalled('Lock.Prompt')
+            ->assertNotCalled('Location.Fix')->assertNotCalled('Update.Install');
+    });
+});
+
 describe('Location', function () {
     it('asks for one reading within the time limit, kept between 2 and 60 seconds', function () {
         $this->bridge->respondTo('Location.Fix', ['started' => true]);
@@ -150,11 +168,16 @@ describe('Camera', function () {
         file_put_contents($mine = $folder.'/p.jpg', 'x');
         file_put_contents($other = sys_get_temp_dir().'/other.jpg', 'x');
 
+        @mkdir($folder.'/deeper');
+        file_put_contents($deeper = $folder.'/deeper/p.jpg', 'x');
+
         expect(app(Camera::class)->forget($mine))->toBeTrue()
             ->and(app(Camera::class)->forget($other))->toBeFalse()
+            ->and(app(Camera::class)->forget($deeper))->toBeFalse()
             ->and(file_exists($other))->toBeTrue();
 
         @unlink($other);
+        @unlink($deeper);
     });
 });
 

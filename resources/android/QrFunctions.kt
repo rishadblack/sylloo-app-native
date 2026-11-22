@@ -51,8 +51,12 @@ object QrDecoder {
     /**
      * @param luminance one byte per pixel, `rowStride` bytes per row (the camera's Y plane)
      */
-    fun decode(luminance: ByteArray, rowStride: Int, width: Int, height: Int): String? {
-        val reader = MultiFormatReader().apply { setHints(hints) }
+    fun decode(luminance: ByteArray, rowStride: Int, width: Int, height: Int): String? =
+        decodeWith(reader(), luminance, rowStride, width, height)
+
+    fun reader(): MultiFormatReader = MultiFormatReader().apply { setHints(hints) }
+
+    fun decodeWith(reader: MultiFormatReader, luminance: ByteArray, rowStride: Int, width: Int, height: Int): String? {
         val source = PlanarYUVLuminanceSource(luminance, rowStride, height, 0, 0, width, height, false)
 
         for (bitmap in listOf(BinaryBitmap(HybridBinarizer(source)), BinaryBitmap(HybridBinarizer(source.invert())))) {
@@ -65,6 +69,22 @@ object QrDecoder {
             }
         }
         return null
+    }
+}
+
+/**
+ * The scanner screen's reader: one decoder and one frame buffer for every frame (audit P8: both were made anew for
+ * each frame, as the barcode screen did before its fix). One analysis thread only.
+ */
+class QrReader {
+    private val reader = QrDecoder.reader()
+    private var frame = ByteArray(0)
+
+    fun read(buffer: java.nio.ByteBuffer, rowStride: Int, width: Int, height: Int): String? {
+        val size = buffer.remaining()
+        if (frame.size < size) frame = ByteArray(size)
+        buffer.get(frame, 0, size)
+        return QrDecoder.decodeWith(reader, frame, rowStride, width, height)
     }
 }
 
@@ -196,13 +216,12 @@ class QrScanActivity : ComponentActivity() {
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
 
+                val qr = QrReader()
                 analysis.setAnalyzer(analysisThread) { image ->
                     try {
                         if (!found.get()) {
                             val plane = image.planes[0]
-                            val buffer = plane.buffer
-                            val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
-                            val text = QrDecoder.decode(bytes, plane.rowStride, image.width, image.height)
+                            val text = qr.read(plane.buffer, plane.rowStride, image.width, image.height)
                             if (text != null && found.compareAndSet(false, true)) {
                                 runOnUiThread {
                                     setResult(Activity.RESULT_OK, Intent().putExtra("text", text))

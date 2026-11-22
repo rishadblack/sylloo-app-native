@@ -7,6 +7,7 @@ use Rishadblack\SyllooAppNative\Support\BackupManifest;
 use Rishadblack\SyllooAppNative\Support\BanglaFont;
 use Rishadblack\SyllooAppNative\Support\FeatureManifest;
 use Rishadblack\SyllooAppNative\Support\FirebaseValues;
+use RuntimeException;
 
 /**
  * copy_assets build hook (Android):
@@ -45,9 +46,17 @@ class CopyAssetsCommand extends NativePluginHookCommand
             return self::SUCCESS;
         }
 
-        $this->firebase();
-        $this->features();
-        $this->backupOff();
+        try {
+            $this->firebase();
+            $this->features();
+            $this->backupOff();
+        } catch (RuntimeException $e) {
+            // A permission block or the backup switch that did not reach the APK must stop the build (audit S7).
+            $this->error('sylloo-app-native: '.$e->getMessage());
+
+            return self::FAILURE;
+        }
+
         $this->banglaFont();
         $this->jvmTests();
 
@@ -81,17 +90,12 @@ class CopyAssetsCommand extends NativePluginHookCommand
         $features = FeatureManifest::fromConfig();
         $values = $this->buildPath().'/app/src/main/res/'.FeatureManifest::VALUES_RES;
         $this->ensureDirectory(dirname($values));
-        file_put_contents($values, FeatureManifest::values($features));
+        $this->put($values, FeatureManifest::values($features));
 
         $manifest = $this->buildPath().'/app/src/main/AndroidManifest.xml';
 
         if (is_file($manifest)) {
-            $before = (string) file_get_contents($manifest);
-            $after = FeatureManifest::apply($before, $features);
-
-            if ($after !== $before) {
-                file_put_contents($manifest, $after);
-            }
+            $this->put($manifest, FeatureManifest::apply((string) file_get_contents($manifest), $features));
         }
 
         $on = array_keys(array_filter($features));
@@ -102,21 +106,38 @@ class CopyAssetsCommand extends NativePluginHookCommand
     {
         $res = $this->buildPath().'/app/src/main/res/';
         $this->ensureDirectory(dirname($res.BackupManifest::FULL_BACKUP_RES));
-        file_put_contents($res.BackupManifest::FULL_BACKUP_RES, BackupManifest::fullBackupRules());
-        file_put_contents($res.BackupManifest::DATA_EXTRACTION_RES, BackupManifest::dataExtractionRules());
+        $changed = $this->put($res.BackupManifest::FULL_BACKUP_RES, BackupManifest::fullBackupRules());
+        $changed = $this->put($res.BackupManifest::DATA_EXTRACTION_RES, BackupManifest::dataExtractionRules()) || $changed;
 
         $manifest = $this->buildPath().'/app/src/main/AndroidManifest.xml';
 
-        if (is_file($manifest)) {
-            $before = (string) file_get_contents($manifest);
-            $after = BackupManifest::apply($before);
-
-            if ($after !== $before) {
-                file_put_contents($manifest, $after);
-            }
+        if (! is_file($manifest)) {
+            throw new RuntimeException('no AndroidManifest.xml in the build, so app backup could not be turned off.');
         }
 
-        $this->line('sylloo-app-native: app backup off.');
+        $changed = $this->put($manifest, BackupManifest::apply((string) file_get_contents($manifest))) || $changed;
+
+        if (! str_contains((string) file_get_contents($manifest), 'android:allowBackup="false"')) {
+            throw new RuntimeException('AndroidManifest.xml still allows app backup.');
+        }
+
+        $this->line($changed ? 'sylloo-app-native: app backup turned off.' : 'sylloo-app-native: app backup already off.');
+    }
+
+    /**
+     * Writes [$content] when the file differs; true when it wrote. A failed write throws (audit S7: it was ignored).
+     */
+    protected function put(string $path, string $content): bool
+    {
+        if (is_file($path) && file_get_contents($path) === $content) {
+            return false;
+        }
+
+        if (file_put_contents($path, $content) !== strlen($content)) {
+            throw new RuntimeException('could not write '.basename($path).'.');
+        }
+
+        return true;
     }
 
     protected function banglaFont(): void

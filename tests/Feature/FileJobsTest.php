@@ -140,8 +140,15 @@ describe('Documents switched on', function () {
         (new Filesystem)->ensureDirectoryExists(dirname($copy));
         file_put_contents($copy, '{}');
 
+        $deeper = storage_path('app/sylloo-share-test/'.Documents::FOLDER.'/x/secret.json');
+        (new Filesystem)->ensureDirectoryExists(dirname($deeper));
+        file_put_contents($deeper, '{}');
+
         expect(app(Documents::class)->forget($this->file))->toBeFalse()
             ->and(file_exists($this->file))->toBeTrue()
+            ->and(app(Documents::class)->forget($deeper))->toBeFalse()
+            ->and(app(Documents::class)->forget(dirname($copy).'/x/../x/secret.json'))->toBeFalse()
+            ->and(file_exists($deeper))->toBeTrue()
             ->and(app(Documents::class)->forget($copy))->toBeTrue()
             ->and(file_exists($copy))->toBeFalse();
     });

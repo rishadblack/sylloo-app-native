@@ -1,9 +1,11 @@
 <?php
 
 use Native\Mobile\Events\Concerns\BroadcastsGlobally;
+use Rishadblack\SyllooAppBase\Screens\Screen;
 use Rishadblack\SyllooAppNative\Events\PushPermissionAnswered;
 use Rishadblack\SyllooAppNative\Events\PushTokenAnswered;
 use Rishadblack\SyllooAppNative\Events\UpdateAnswered;
+use Rishadblack\SyllooAppNative\Events\UpdateProgress;
 use Rishadblack\SyllooAppNative\Faces\NativeLook;
 
 /**
@@ -43,10 +45,9 @@ it('gives every job the context only, so the background run can use them with no
 });
 
 it('declares the permissions and only free, open dependencies', function () {
+    // Location, fingerprint and APK install are switched jobs now (audit S6), never in every app's manifest.
     expect($this->manifest['android']['permissions'])->toEqualCanonicalizing([
-        'android.permission.USE_BIOMETRIC', 'android.permission.CAMERA', 'android.permission.ACCESS_FINE_LOCATION',
-        'android.permission.ACCESS_COARSE_LOCATION', 'android.permission.POST_NOTIFICATIONS',
-        'android.permission.REQUEST_INSTALL_PACKAGES',
+        'android.permission.CAMERA', 'android.permission.POST_NOTIFICATIONS',
     ])->and($this->manifest['android']['dependencies']['implementation'])->toBe([
         'androidx.biometric:biometric:1.1.0',
         'com.google.guava:guava:33.3.1-android',
@@ -69,9 +70,35 @@ it('has a Kotlin class for every Android bridge function', function () {
 
         expect($this->kotlin)->toContain('package '.implode('.', $parts))
             ->toContain("object {$object}")
-            ->toMatch('/object '.$object.' \{.*?class '.$class.'\(/s');
+            // Inside that object's own braces (audit: a class of the same name in a later object passed too).
+            ->and(kotlinObjectBody($this->kotlin, $object))->toMatch('/\bclass '.$class.'\(/', $function['name']);
     }
 });
+
+/** The text between the braces of `object $name { … }` in the Kotlin sources (braces counted). */
+function kotlinObjectBody(string $kotlin, string $name): string
+{
+    if (preg_match('/\bobject '.preg_quote($name, '/').'\s*\{/', $kotlin, $match, PREG_OFFSET_CAPTURE) !== 1) {
+        return '';
+    }
+
+    $start = $match[0][1] + strlen($match[0][0]);
+    $depth = 1;
+
+    for ($at = $start; $at < strlen($kotlin); $at++) {
+        $depth += match ($kotlin[$at]) {
+            '{' => 1,
+            '}' => -1,
+            default => 0,
+        };
+
+        if ($depth === 0) {
+            return substr($kotlin, $start, $at - $start);
+        }
+    }
+
+    return '';
+}
 
 it('has the activities and the messaging service in its Kotlin, none of them open to other apps', function () {
     foreach ([...$this->manifest['android']['activities'], ...$this->manifest['android']['services']] as $component) {
@@ -119,6 +146,7 @@ it('lets the app\'s own listeners hear the answers it listens for wherever the p
     // listen for these with Event::listen (the update answer, the push permission and token).
     foreach ([
         UpdateAnswered::class,
+        UpdateProgress::class,
         PushPermissionAnswered::class,
         PushTokenAnswered::class,
     ] as $event) {
@@ -154,4 +182,20 @@ it('tries an answer again while no native screen takes events yet, so Laravel he
     expect($this->kotlin)->toContain('NativeElementBridge.postNativeEventToQueue(name, json)')
         ->and($this->kotlin)->toContain('QUEUE_TRIES')
         ->and($this->kotlin)->not->toContain('NativeElementBridge.sendNativeEvent(name, payload.toString())');
+});
+
+it('draws every icon the base names with a Material icon of its own (audit: seven had none)', function () {
+    $base = dirname((string) (new ReflectionClass(Screen::class))->getFileName(), 2);
+    $named = [];
+
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname($base).'/src')) as $file) {
+        if ($file->isFile() && str_ends_with($file->getFilename(), '.php')) {
+            preg_match_all("/(?:bi bi-|icon: *'|'icon' *=> *')([a-z0-9-]+)/", (string) file_get_contents($file->getPathname()), $found);
+            $named = [...$named, ...$found[1]];
+        }
+    }
+
+    $missing = array_values(array_diff(array_unique($named), ['bi'], array_keys(NativeLook::ICONS)));
+
+    expect($named)->not->toBe([])->and($missing)->toBe([]);
 });

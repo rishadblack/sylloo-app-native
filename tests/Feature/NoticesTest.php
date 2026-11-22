@@ -81,6 +81,26 @@ describe('switched on', function () {
 
         $this->bridge->respondTo('Notice.Opened', ['found' => false]);
         expect(app(Notices::class)->opened())->toBeNull();
+        $this->bridge->assertCalled('Notice.Opened', fn ($params) => ($params['rearm'] ?? null) === true);
+    });
+
+    it('handles one tap once, as the event or as the kept answer (audit B3)', function () {
+        $notices = app(Notices::class);
+        expect($notices->firstTap('t-1'))->toBeTrue();
+
+        $this->bridge->respondTo('Notice.Opened', ['found' => true, 'open' => 'lead', 'action' => 'open', 'tap' => 't-1']);
+        expect($notices->opened())->toBeNull();
+
+        $this->bridge->respondTo('Notice.Opened', ['found' => true, 'open' => 'lead', 'action' => 'open', 'tap' => 't-2']);
+        expect($notices->opened())->not->toBeNull()
+            ->and($notices->firstTap('t-2'))->toBeFalse()
+            ->and($notices->firstTap(null))->toBeTrue();
+    });
+
+    it('never answers "scheduled" while Android does not show the notices (audit B3)', function () {
+        $this->bridge->respondTo('Notice.Schedule', ['scheduled' => false, 'exact' => true, 'notifications' => false, 'reason' => 'notifications_off']);
+
+        expect(app(Notices::class)->schedule($this->notice))->toBe('notifications_off');
     });
 });
 

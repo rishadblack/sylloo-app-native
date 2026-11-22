@@ -27,7 +27,7 @@ describe('Switched off (the default)', function () {
     it('answers not_set_up without asking the phone', function () {
         $printer = app(Printer::class);
 
-        expect(config('sylloo-app-native.features'))->toBe(['print' => false, 'scan_keys' => false, 'scan_camera' => false, 'sms_send' => false, 'notice_schedule' => false, 'calls_recent' => false, 'calls_ended' => false, 'calls_recording' => false, 'live' => false, 'share' => false, 'documents' => false, 'display' => false])
+        expect(config('sylloo-app-native.features'))->toBe(['print' => false, 'scan_keys' => false, 'scan_camera' => false, 'sms_send' => false, 'notice_schedule' => false, 'calls_recent' => false, 'calls_ended' => false, 'calls_recording' => false, 'live' => false, 'share' => false, 'documents' => false, 'display' => false, 'location' => true, 'fingerprint' => true, 'app_update' => true])
             ->and($printer->enabled())->toBeFalse()
             ->and($printer->receipt('<p>x</p>', 58, 'bt:AA:BB:CC:DD:EE:FF')->status)->toBe('not_set_up')
             ->and($printer->picture("\x89PNG\r\n\x1a\nx", 80, 'net:10.0.0.5')->status)->toBe('not_set_up')
@@ -172,6 +172,14 @@ describe('PrinterTarget', function () {
         ['net:http://x', null, null],
         ['lpt:1', null, null],
         ['AA:BB:CC:DD:EE:FF', null, null],
+        // never this phone itself, never a system port (audit S4)
+        ['net:localhost', null, null],
+        ['net:printer.localhost:9100', null, null],
+        ['net:127.0.0.1', null, null],
+        ['net:0.0.0.0:9100', null, null],
+        ['net:192.168.1.50:22', null, null],
+        ['net:192.168.1.50:1023', null, null],
+        ['net:192.168.1.50:1024', 'network', 'net:192.168.1.50:1024'],
     ]);
 
     it('has its own makers', function () {
@@ -471,6 +479,19 @@ describe('The build hook', function () {
 
         expect(substr_count(FeatureManifest::apply($merged, ['scan_camera' => true]), '<!-- sylloo-app-native:scan_camera -->'))->toBe(1)
             ->and(FeatureManifest::apply($merged, ['scan_camera' => false]))->not->toContain('android.hardware.camera"');
+    });
+
+    it('adds location, fingerprint and APK install only to an app that keeps them on (audit S6)', function () {
+        $bare = (string) preg_replace('/\s*<uses-permission android:name="android\.permission\.(USE_BIOMETRIC|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|REQUEST_INSTALL_PACKAGES)" \/>/', '', $this->original);
+        $on = FeatureManifest::apply($bare, ['location' => true, 'fingerprint' => true, 'app_update' => true]);
+
+        expect($bare)->not->toContain('USE_BIOMETRIC')
+            ->and($on)->toContain('android.permission.ACCESS_FINE_LOCATION')
+            ->and($on)->toContain('android.permission.ACCESS_COARSE_LOCATION')
+            ->and($on)->toContain('android.permission.USE_BIOMETRIC')
+            ->and($on)->toContain('android.permission.REQUEST_INSTALL_PACKAGES')
+            ->and(FeatureManifest::apply($on, ['app_update' => true]))->not->toContain('USE_BIOMETRIC')
+            ->and(FeatureManifest::apply($on, []))->toBe($bare);
     });
 
     it('never touches the same permission declared by someone else', function () {

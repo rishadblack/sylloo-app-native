@@ -9,7 +9,8 @@ use Stringable;
  *
  * - `bt:AA:BB:CC:DD:EE:FF`: a paired Bluetooth printer (classic SPP);
  * - `usb:0416:5011`: a USB printer by vendor and product id (hex), stable when it is plugged in again;
- * - `net:192.168.1.50:9100`: a LAN or Wi-Fi printer (port 9100 when left out).
+ * - `net:192.168.1.50:9100`: a LAN or Wi-Fi printer (port 9100 when left out). Never this phone itself (`localhost`,
+ *   `127.…`, `0.…`) and never a system port (below {@see self::MIN_PORT}), audit S4.
  *
  * Keep the text as the till's printer setting; `parse()` reads it back (null for anything else).
  */
@@ -22,6 +23,8 @@ final readonly class PrinterTarget implements Stringable
     public const NETWORK = 'network';
 
     public const DEFAULT_PORT = 9100;
+
+    public const MIN_PORT = 1024;
 
     private function __construct(
         public string $kind,
@@ -53,7 +56,9 @@ final readonly class PrinterTarget implements Stringable
         $host = strtolower(trim($host));
         $name = '/^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/';
 
-        if (preg_match($name, $host) !== 1 || $port < 1 || $port > 65535) {
+        $thisDevice = $host === 'localhost' || str_ends_with($host, '.localhost') || preg_match('/^(127|0)(\.[0-9]{1,3}){0,3}$/', $host) === 1;
+
+        if (preg_match($name, $host) !== 1 || $thisDevice || $port < self::MIN_PORT || $port > 65535) {
             return null;
         }
 

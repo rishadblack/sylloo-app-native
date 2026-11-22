@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
@@ -203,12 +204,16 @@ object NoticeFunctions {
 
             NoticeStore.put(context, spec)
             val exact = NoticeAlarm.arm(context, spec)
+            val shows = NotificationManagerCompat.from(context).areNotificationsEnabled()
 
-            return BridgeResponse.success(mapOf(
-                "scheduled" to true,
-                "exact" to exact,
-                "notifications" to NotificationManagerCompat.from(context).areNotificationsEnabled(),
-            ))
+            // Kept and armed either way (it shows once notices are allowed again), but never answered "scheduled" while
+            // Android would not show it (audit B3).
+            return BridgeResponse.success(buildMap {
+                put("scheduled", shows)
+                put("exact", exact)
+                put("notifications", shows)
+                if (!shows) put("reason", "notifications_off")
+            })
         }
     }
 
@@ -231,8 +236,27 @@ object NoticeFunctions {
         }
     }
 
+    /**
+     * Arms every kept notice again (a missed one shows now). Android drops the alarms on a restart, an app update, a
+     * force stop, and when the exact-alarm permission is taken back; the app also asks for Notice.Opened at each start,
+     * so that covers the force stop (audit B3: only a restart armed them again).
+     */
+    fun rearm(context: Context) {
+        if (!enabled(context)) return
+        val now = System.currentTimeMillis()
+
+        NoticeStore.all(context).forEach { spec ->
+            when (NoticeRules.onStart(spec, now)) {
+                "arm" -> NoticeAlarm.arm(context, spec)
+                "show" -> NoticeAlarm.show(context, spec)
+                else -> NoticeStore.drop(context, spec.id)
+            }
+        }
+    }
+
     class Opened(private val context: Context) : BridgeFunction {
         override fun execute(parameters: Map<String, Any>): Map<String, Any> {
+            if (parameters["rearm"] == true) rearm(context)
             val opened = NoticeStore.takeOpened(context)
                 ?: return BridgeResponse.success(mapOf("found" to false))
 
@@ -241,6 +265,7 @@ object NoticeFunctions {
                 put("open", opened.optString("open"))
                 if (opened.has("open_id")) put("open_id", opened.optString("open_id"))
                 put("action", opened.optString("action", "open"))
+                if (opened.has("tap")) put("tap", opened.optString("tap"))
             })
         }
     }
@@ -268,7 +293,8 @@ object NoticeStore {
     }
 
     fun keepOpened(context: Context, spec: NoticeSpec, action: String) {
-        val opened = JSONObject().put("open", spec.open).put("action", action)
+        // One tap id for the kept answer and the event, so the app handles a tap once (audit B3).
+        val opened = JSONObject().put("open", spec.open).put("action", action).put("tap", java.util.UUID.randomUUID().toString())
         spec.openId?.let { opened.put("open_id", it) }
         prefs(context).edit().putString(OPENED, opened.toString()).apply()
         SyllooEvents.send("NoticeOpened", JSONObject(opened.toString()).put("id", spec.id))
@@ -346,6 +372,10 @@ object NoticeAlarm {
     private fun activity(context: Context, screen: Class<*>, id: String, action: String, code: Int): PendingIntent {
         val intent = Intent(context, screen).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            // Android tells PendingIntents apart by request code and intent (extras do not count). The codes of
+            // neighbouring ids are neighbours (`crm-f-12` + 1 = `crm-f-13`), so "Call" on one replaced the other's
+            // "Open" (audit H5). The id and the action in the data make each intent its own.
+            data = Uri.Builder().scheme("sylloo-notice").authority(action).appendPath(id).build()
             putExtra(EXTRA_ID, id)
             putExtra("action", action)
         }
@@ -369,20 +399,12 @@ class NoticeAlarmReceiver : BroadcastReceiver() {
     }
 }
 
-/** After a restart or an app update the alarms are gone: arm the kept notices again (a missed one shows now). */
+/**
+ * After a restart, an app update, a clock or time zone change, or a change of the exact-alarm permission the alarms
+ * are gone or stale: arm the kept notices again (a missed one shows now).
+ */
 class NoticeRestartReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        if (!NoticeFunctions.enabled(context)) return
-        val now = System.currentTimeMillis()
-
-        NoticeStore.all(context).forEach { spec ->
-            when (NoticeRules.onStart(spec, now)) {
-                "arm" -> NoticeAlarm.arm(context, spec)
-                "show" -> NoticeAlarm.show(context, spec)
-                else -> NoticeStore.drop(context, spec.id)
-            }
-        }
-    }
+    override fun onReceive(context: Context, intent: Intent) = NoticeFunctions.rearm(context)
 }
 
 /** A tap or Call: keeps what to open for Notice.Opened (and tells a running app), takes the notice away, opens the app. */

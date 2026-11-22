@@ -16,16 +16,23 @@ data class RecordingMatch(val status: String, val file: RecordingFile? = null)
  * - only sound files (the extensions below), not empty, not bigger than the most bytes;
  * - a name that holds a long number (7 digits or more, the time taken out) that does not end in the call's compare key
  *   is another person's call: never taken;
- * - a name with a time is taken only when that time is within [NAME_WINDOW_MS] of the call's start (the name is local
- *   time: the phone's offset is given); a name with another time is not this call;
+ * - a name with a time is taken only when that time is from [NAME_EARLY_MS] before the call's start to
+ *   [NAME_WINDOW_MS] after it (the name is local time: the phone's offset is given). The recorder starts when the call
+ *   is answered, never before it began, so a recording that started earlier is another call (audit S3); a name with
+ *   another time is not this call;
  * - a name without a time is taken when the file's last change is within the end of the call (start + length) minus
- *   [END_BEFORE_MS] to plus [END_AFTER_MS] (the recorder closes its file when the call ends);
+ *   [END_BEFORE_MS] to plus [END_AFTER_MS] (the recorder closes its file when the call ends, and the length counts
+ *   from the answer, so the real end is never earlier: a file closed well before is a call before this one);
+ * - the time is read only as a whole run of digits, never out of the middle of a longer number (audit S3: a phone
+ *   number with `20…` in it lost its digits to the time, and the other-number guard no longer saw it);
  * - exactly one file must fit: two by name, or none by name and two by time, is `ambiguous` and nothing is taken (a
  *   wrong recording on a lead's timeline is worse than none). None: `none`.
  */
 object RecordingRules {
     const val NAME_WINDOW_MS = 90_000L
-    const val END_BEFORE_MS = 60_000L
+    /** Clocks of the call log and the recorder may differ a little; more than this before the start is another call. */
+    const val NAME_EARLY_MS = 15_000L
+    const val END_BEFORE_MS = 15_000L
     const val END_AFTER_MS = 180_000L
     const val DEFAULT_MAX_MINUTES = 60
     const val DEFAULT_MAX_BYTES = 40L * 1024 * 1024
@@ -39,7 +46,7 @@ object RecordingRules {
     /** The extensions re-wrapped to .mp4 (AAC sound only; AMR cannot be, see [target]). */
     val REWRAPPED = setOf("m4a", "mp4", "aac", "3gp")
 
-    private val LONG_TIME = Regex("""(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})[-_. T]?(\d{2})[-_.:]?(\d{2})[-_.:]?(\d{2})""")
+    private val LONG_TIME = Regex("""(?<!\d)(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})[-_. T]?(\d{2})[-_.:]?(\d{2})[-_.:]?(\d{2})(?!\d)""")
     private val SHORT_TIME = Regex("""(?<!\d)(\d{2})(\d{2})(\d{2})[-_ ](\d{2})(\d{2})(\d{2})(?!\d)""")
     private val LONG_NUMBER = Regex("""\d{7,}""")
 
@@ -98,7 +105,7 @@ object RecordingRules {
             val named = nameTime(file.name, offsetMs)
 
             if (named != null) {
-                if (kotlin.math.abs(named - startedAtMs) <= NAME_WINDOW_MS) byName.add(file)
+                if (named - startedAtMs in -NAME_EARLY_MS..NAME_WINDOW_MS) byName.add(file)
                 continue
             }
 
@@ -113,6 +120,29 @@ object RecordingRules {
             else -> RecordingMatch("none")
         }
     }
+
+    /** A folder listing is used again for this long: one run asks for the recordings of several calls (audit P6). */
+    const val LISTING_REUSE_MS = 20_000L
+
+    /** Whether a listing made at [listedAt] from [listedSince] serves a search from [since] at [now]. */
+    fun listingServes(listedAt: Long, listedSince: Long, since: Long, now: Long): Boolean =
+        now - listedAt in 0..LISTING_REUSE_MS && listedSince <= since
+
+    /** Copies older than this are swept: the app sends a copy within minutes, or drops it (audit S8). */
+    const val KEEP_COPY_MS = 7L * 24 * 3_600_000L
+
+    /** A recorder may still be writing a file changed this recently; a failed read of it is asked again later (B2). */
+    const val STILL_WRITING_MS = 10L * 60_000L
+
+    /** The copies (name to last change) to delete at [nowMs]: older than [KEEP_COPY_MS], or every one when switched off. */
+    fun staleCopies(copies: List<Pair<String, Long>>, nowMs: Long, on: Boolean): List<String> =
+        copies.filter { (_, modified) -> !on || nowMs - modified > KEEP_COPY_MS }.map { it.first }
+
+    /**
+     * What a failed copy answers: `none` (asked again) while the recorder may still be writing the file, else
+     * `unsupported` (final). Audit B2: a recording not finalised yet was answered `unsupported` and never asked again.
+     */
+    fun failedCopy(modifiedMs: Long, nowMs: Long): String = if (nowMs - modifiedMs < STILL_WRITING_MS) "none" else "unsupported"
 
     /** A safe file name for the copy of a call's recording (the app's call id: letters, digits, `-`, `_`, `:`). */
     fun copyName(callId: String?, extension: String): String? {

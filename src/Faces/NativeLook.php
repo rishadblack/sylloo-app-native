@@ -12,7 +12,9 @@ final class NativeLook
 {
     /** Bootstrap Icons names (the base's) → Material icon names. */
     public const ICONS = [
+        'arrow-clockwise' => 'refresh',
         'arrow-counterclockwise' => 'replay',
+        'arrow-left' => 'arrow_back',
         'arrow-repeat' => 'refresh',
         'arrow-right' => 'arrow_forward',
         'arrow-right-circle' => 'arrow_circle_right',
@@ -21,6 +23,7 @@ final class NativeLook
         'box-arrow-up-right' => 'open_in_new',
         'browser-chrome' => 'open_in_browser',
         'calendar-x' => 'event_busy',
+        'chat-dots' => 'chat',
         'check-circle' => 'check_circle',
         'check-lg' => 'check',
         'check2-circle' => 'check_circle',
@@ -33,14 +36,18 @@ final class NativeLook
         'info-circle' => 'info',
         'lock' => 'lock',
         'pause-circle' => 'pause_circle',
+        'play-circle' => 'play_circle',
         'plus-lg' => 'add',
         'power' => 'power_settings_new',
         'qr-code-scan' => 'qr_code_scanner',
+        'shield-check' => 'verified_user',
         'shield-lock' => 'lock',
+        'shop' => 'storefront',
         'slash-circle' => 'block',
         'translate' => 'translate',
         'wifi' => 'wifi',
         'wifi-off' => 'wifi_off',
+        'x-circle' => 'cancel',
     ];
 
     /**

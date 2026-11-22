@@ -9,6 +9,11 @@ import org.junit.Test
 
 class LiveRulesTest {
     @Test
+    fun theSocketClosesAMinuteAfterTheAppLeavesTheScreen() {
+        assertEquals(60_000L, LiveRules.BACKGROUND_CLOSE_MS)
+        assertTrue(LiveRules.BACKGROUND_CLOSE_MS > LiveRules.PING_EVERY_MS)
+    }
+    @Test
     fun buildsThePusherAddress() {
         assertEquals(
             "wss://ws.sylloo.app:443/app/abc?protocol=7&client=sylloo-app-native&version=1.0&flash=false",
@@ -25,6 +30,16 @@ class LiveRulesTest {
         assertNull(LiveRules.url("https", "ws.sylloo.app", 70000, "abc"))
         assertNull(LiveRules.url("https", "ws.sylloo.app", 443, "a b"))
         assertNull(LiveRules.url("https", null, 443, "abc"))
+    }
+
+    @Test
+    fun sendsTheBusinessAddressAsOrigin() {
+        assertEquals("https://shop.sylloo.app", LiveRules.origin("https://Shop.sylloo.app"))
+        assertEquals("http://new.localtest.me:8088", LiveRules.origin(" http://new.localtest.me:8088 "))
+        assertNull(LiveRules.origin("https://shop.sylloo.app/path"))
+        assertNull(LiveRules.origin("javascript:alert(1)"))
+        assertNull(LiveRules.origin("https://a b"))
+        assertNull(LiveRules.origin(null))
     }
 
     @Test

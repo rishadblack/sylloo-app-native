@@ -9,20 +9,21 @@ use Rishadblack\SyllooAppNative\Window\WindowSession;
 $cases = json_decode((string) file_get_contents(dirname(__DIR__).'/Fixtures/window-cases.json'), true)['cases'];
 $byName = array_combine(array_column($cases, 'name'), array_map(fn ($case) => [$case], $cases));
 
-function asEnvironment(bool $allowHttp): void
+function asEnvironment(bool $allowHttp, ?int $officePort = null): void
 {
     app()->detectEnvironment(fn () => $allowHttp ? 'testing' : 'production');
+    config(['erp.base_url' => 'https://demo.sylloo.app'.($officePort !== null ? ':'.$officePort : '')]);
 }
 
 describe('the shared address cases (the same file the Kotlin filter is tested with)', function () use ($byName) {
     it('WindowRules::mayShow agrees', function (array $case) {
-        asEnvironment($case['allow_http']);
+        asEnvironment($case['allow_http'], $case['office_port'] ?? null);
 
         expect(WindowRules::mayShow($case['url'], $case['hosts'], $case['paths']))->toBe($case['show']);
     })->with($byName);
 
     it('WindowSession::decide agrees, without and after a redirect', function (array $case) {
-        asEnvironment($case['allow_http']);
+        asEnvironment($case['allow_http'], $case['office_port'] ?? null);
         $session = new WindowSession('https://demo.sylloo.app/app/session?ticket=x', $case['hosts'], $case['paths'], false, $case['allow_http'], null, 240);
 
         expect($session->decide($case['url']))->toBe($case['decide'])

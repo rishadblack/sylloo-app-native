@@ -15,6 +15,8 @@ beforeEach(function () {
     $this->made = (string) file_get_contents(dirname(__DIR__).'/Fixtures/AndroidManifest.xml');
     file_put_contents($this->build.'/app/src/main/AndroidManifest.xml', $this->made);
     config()->set('sylloo-app-native.push.google_services', '');
+    // Only the backup edit here: the switched permissions (FeatureManifest) have their own tests.
+    config()->set('sylloo-app-native.features', ['location' => false, 'fingerprint' => false, 'app_update' => false]);
 
     $this->runHook = function (): string {
         expect(Artisan::call('nativephp:sylloo-app-native:copy-assets', [
@@ -78,4 +80,19 @@ it('replaces earlier backup values a manifest may carry', function () {
         ->not->toContain('@xml/rules"')
         ->and(BackupManifest::apply($manifest))->toBe($manifest)
         ->and(simplexml_load_string($manifest))->not->toBeFalse();
+});
+
+it('says "already off" when a second run changes nothing, and fails the build without a manifest (audit S7)', function () {
+    ($this->runHook)();
+
+    Artisan::call('nativephp:sylloo-app-native:copy-assets', [
+        '--platform' => 'android', '--build-path' => $this->build, '--plugin-path' => dirname(__DIR__, 2), '--app-id' => 'app.sylloo.app',
+    ]);
+    expect(Artisan::output())->toContain('app backup already off')->not->toContain('app backup turned off');
+
+    unlink($this->build.'/app/src/main/AndroidManifest.xml');
+
+    expect(Artisan::call('nativephp:sylloo-app-native:copy-assets', [
+        '--platform' => 'android', '--build-path' => $this->build, '--plugin-path' => dirname(__DIR__, 2), '--app-id' => 'app.sylloo.app',
+    ]))->toBe(1)->and(Artisan::output())->toContain('app backup could not be turned off');
 });

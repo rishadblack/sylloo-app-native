@@ -37,6 +37,9 @@ class ScanKeyGrouper(
     private val buffer = StringBuilder()
     private var last = -1L
 
+    /** The group ran past [maxLength]: the rest of it is dropped, and so is its end (audit B8). */
+    private var overflow = false
+
     /** When the quiet gap last ended a code (-1: not since the last key). */
     private var gapEndedAt = -1L
 
@@ -55,6 +58,11 @@ class ScanKeyGrouper(
                 Step(null, false)
             }
             is Key.Enter -> {
+                if (overflow) {
+                    // The end of an over-long group: nothing is a code, and the scanner's Enter is kept from the app.
+                    reset()
+                    return Step(null, true)
+                }
                 if (buffer.isEmpty()) {
                     // The late Enter of a code the gap already ended.
                     val late = gapEndedAt >= 0 && at - gapEndedAt <= LATE_ENTER_MS
@@ -72,13 +80,18 @@ class ScanKeyGrouper(
             }
             is Key.Typed -> {
                 var ended: String? = null
-                if (buffer.isNotEmpty() && at - last > gapMs) {
-                    ended = endedByGap()
+                if ((buffer.isNotEmpty() || overflow) && at - last > gapMs) {
+                    ended = if (overflow) null else endedByGap()
                     reset()
                 }
                 gapEndedAt = -1L
-                if (buffer.length >= maxLength) reset()
-                buffer.append(key.char)
+                if (!overflow && buffer.length >= maxLength) {
+                    // Audit B8: the buffer was emptied and filled again, so the code's last characters came out as a
+                    // code of their own. Now the whole group is dropped.
+                    buffer.setLength(0)
+                    overflow = true
+                }
+                if (!overflow) buffer.append(key.char)
                 last = at
                 Step(ended, false)
             }
@@ -90,6 +103,10 @@ class ScanKeyGrouper(
      * dropped.
      */
     fun flush(at: Long): String? {
+        if (overflow && at - last >= endMs) {
+            reset()
+            return null
+        }
         if (buffer.isEmpty() || at - last < endMs) return null
         val code = endedByGap()
         reset()
@@ -100,6 +117,7 @@ class ScanKeyGrouper(
     fun reset() {
         buffer.setLength(0)
         last = -1L
+        overflow = false
     }
 
     private fun endedByGap(): String? = if (endOnGap && buffer.length >= minLength) buffer.toString() else null

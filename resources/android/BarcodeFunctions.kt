@@ -150,6 +150,7 @@ class BarcodeScanActivity : ComponentActivity() {
     private lateinit var mode: ScanMode
     private val count = AtomicInteger(0)
     private val guard = ScanRepeatGuard()
+    private val confirm = ScanConfirm()
     private val reader = BarcodeReader()
     private val stats = ScanStats()
     private var frame = ByteArray(0)
@@ -345,7 +346,7 @@ class BarcodeScanActivity : ComponentActivity() {
                     val read = reader.read(frame, plane.rowStride, image.width, image.height, image.imageInfo.rotationDegrees, PixelBox(crop.left, crop.top, crop.width(), crop.height()))
                     stats.add(SystemClock.elapsedRealtime() - started)
                     val now = SystemClock.elapsedRealtime()
-                    if (read != null && guard.accept(read.text, now)) {
+                    if (read != null && confirm.ok(read.text, read.format, now) && guard.accept(read.text, now)) {
                         // Continuous off: this is the one code; no later frame may count another before the screen goes.
                         val onlyOne = mode.closesAfterRead()
                         if (onlyOne) stopReading.set(true)

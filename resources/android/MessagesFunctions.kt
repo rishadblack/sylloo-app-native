@@ -39,7 +39,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * What Messages.Work needs to run with the app closed, where the phone's PHP does not run:
@@ -328,7 +328,8 @@ object MessagesWork {
     fun arm(context: Context, at: Long? = null) {
         if (!ready(context)) return
         val manager = context.getSystemService(AlarmManager::class.java) ?: return
-        val minutes = MessagesStore.prefs(context).getLong("check_minutes", MessagesRules.CHECK_MINUTES_DEFAULT)
+        val prefs = MessagesStore.prefs(context)
+        val minutes = MessagesRules.nextCheckMinutes(prefs.getLong("check_minutes", MessagesRules.CHECK_MINUTES_DEFAULT), prefs.getInt("idle_runs", 0))
         val delay = ((at ?: 0L) - System.currentTimeMillis()).takeIf { at != null && it > 0 } ?: (minutes * 60_000L)
         val trigger = SystemClock.elapsedRealtime() + delay
         val pending = alarmIntent(context)
@@ -396,7 +397,9 @@ class MessagesWorker(context: Context, params: WorkerParameters) : CoroutineWork
             return@withContext Result.success()
         }
 
-        if (!lock.tryLock()) return@withContext Result.success()
+        // A flag, not a thread-owned lock: setForeground() suspends, and the run may go on on another IO thread, where
+        // ReentrantLock.unlock() threw and left the lock taken, so every later run quit silently (audit H4).
+        if (!running.compareAndSet(false, true)) return@withContext Result.success()
         try {
             try {
                 setForeground(notice(context))
@@ -413,6 +416,8 @@ class MessagesWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
 
             val result = MessagesLoop(HttpMessagesOffice(settings), AndroidSms(context), PrefsMemory(context), waiter).run()
+            val prefs = MessagesStore.prefs(context)
+            prefs.edit().putInt("idle_runs", if (MessagesRules.idle(result)) prefs.getInt("idle_runs", 0) + 1 else 0).apply()
 
             when (result.stop) {
                 Stop.RELEASED -> {
@@ -430,12 +435,12 @@ class MessagesWorker(context: Context, params: WorkerParameters) : CoroutineWork
             MessagesWork.arm(context)
             Result.success()
         } finally {
-            lock.unlock()
+            running.set(false)
         }
     }
 
     companion object {
-        private val lock = ReentrantLock()
+        private val running = AtomicBoolean(false)
         const val CHANNEL = "sylloo_messages"
         const val NOTICE_ID = 7301
 

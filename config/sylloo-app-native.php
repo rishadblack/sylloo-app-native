@@ -93,6 +93,13 @@ return [
      *   POS terminal's customer display; Android's Presentation API). Needs no permission and no manifest line. Off,
      *   every call answers `not_set_up`.
      *
+     * - location: Location.Fix (ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION). On unless SYLLOO_NATIVE_LOCATION=false.
+     * - fingerprint: Lock.Status / Lock.Prompt (USE_BIOMETRIC). On unless SYLLOO_NATIVE_FINGERPRINT=false.
+     * - app_update: Update.Install (REQUEST_INSTALL_PACKAGES). On unless SYLLOO_NATIVE_APP_UPDATE=false.
+     *   These three were declared for every app (audit S6); they stay on by default so an app keeps them, and an app
+     *   that never uses one (the till: location, fingerprint) turns it off. Off, the permission is not in the APK and
+     *   Android answers the call as not allowed.
+     *
      * A change needs a new build (the permissions are in the APK).
      */
     'features' => [
@@ -108,6 +115,9 @@ return [
         'share' => (bool) env('SYLLOO_NATIVE_SHARE', false),
         'documents' => (bool) env('SYLLOO_NATIVE_DOCUMENTS', false),
         'display' => (bool) env('SYLLOO_NATIVE_DISPLAY', false),
+        'location' => (bool) env('SYLLOO_NATIVE_LOCATION', true),
+        'fingerprint' => (bool) env('SYLLOO_NATIVE_FINGERPRINT', true),
+        'app_update' => (bool) env('SYLLOO_NATIVE_APP_UPDATE', true),
     ],
 
     /*

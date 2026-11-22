@@ -428,12 +428,8 @@
     "android": {
         "min_version": 26,
         "permissions": [
-            "android.permission.USE_BIOMETRIC",
             "android.permission.CAMERA",
-            "android.permission.ACCESS_FINE_LOCATION",
-            "android.permission.ACCESS_COARSE_LOCATION",
-            "android.permission.POST_NOTIFICATIONS",
-            "android.permission.REQUEST_INSTALL_PACKAGES"
+            "android.permission.POST_NOTIFICATIONS"
         ],
         "repositories": [],
         "dependencies": {
@@ -510,6 +506,7 @@
         "Rishadblack\\SyllooAppNative\\Events\\PushTokenAnswered",
         "Rishadblack\\SyllooAppNative\\Events\\PushOpened",
         "Rishadblack\\SyllooAppNative\\Events\\UpdateAnswered",
+        "Rishadblack\\SyllooAppNative\\Events\\UpdateProgress",
         "Rishadblack\\SyllooAppNative\\Events\\PrintAnswered",
         "Rishadblack\\SyllooAppNative\\Events\\ScanReceived",
         "Rishadblack\\SyllooAppNative\\Events\\ScanCameraClosed",

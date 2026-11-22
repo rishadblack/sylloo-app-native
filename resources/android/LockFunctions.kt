@@ -13,7 +13,9 @@ import com.nativephp.mobile.bridge.BridgeResponse
  * `ok`, `cancelled` (the person chose "Use PIN" or closed it), `failed` (too many tries, locked out), `unavailable`.
  */
 object LockFunctions {
-    private const val AUTHENTICATORS = BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
+    // Class 3 (strong) only: a weak (class 2) face unlock can be fooled by a photo, and this prompt opens the lock
+    // (audit S2). A phone with only a weak sensor answers `unavailable` and the PIN stays the way in.
+    private const val AUTHENTICATORS = BiometricManager.Authenticators.BIOMETRIC_STRONG
 
     /** `available` | `none_enrolled` | `no_hardware` | `unavailable`. */
     fun status(context: Context): String = when (BiometricManager.from(context).canAuthenticate(AUTHENTICATORS)) {

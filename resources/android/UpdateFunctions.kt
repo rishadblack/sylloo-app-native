@@ -29,6 +29,12 @@ object UpdateRules {
 
     fun sha(value: String?): String? = value?.trim()?.lowercase()?.takeIf { SHA.matches(it) }
 
+    /**
+     * The progress step (0-10, tenths) of [read] bytes of [total], or null when the size is unknown; one event per
+     * step (audit P7: there was none, and a 200 MB download showed nothing).
+     */
+    fun step(read: Long, total: Long): Int? = if (total <= 0L) null else ((read.coerceIn(0L, total) * 10L) / total).toInt()
+
     fun sha256(input: InputStream): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
@@ -74,6 +80,10 @@ object UpdateFunctions {
         private fun install(url: String, sha: String, id: String?): org.json.JSONObject {
             val folder = File(context.cacheDir, "sylloo-update").apply { mkdirs() }
             val apk = File(folder, "sylloo-app.apk")
+
+            // The same APK downloaded before (asked again after the "install unknown apps" setting): checked, not
+            // downloaded again (audit P7).
+            if (apk.isFile && apk.inputStream().use { UpdateRules.sha256(it) } == sha) return open(apk, id)
             apk.delete()
 
             var connection = URL(url).openConnection() as HttpURLConnection
@@ -96,6 +106,8 @@ object UpdateFunctions {
             }
 
             var total = 0L
+            val size = connection.contentLengthLong
+            var shown = -1
             connection.inputStream.use { input ->
                 apk.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
@@ -105,6 +117,11 @@ object UpdateFunctions {
                         total += read
                         if (total > UpdateRules.MAX_BYTES) throw IllegalStateException("too big")
                         output.write(buffer, 0, read)
+                        val step = UpdateRules.step(total, size)
+                        if (step != null && step != shown) {
+                            shown = step
+                            SyllooEvents.send("UpdateProgress", org.json.JSONObject().put("id", id ?: org.json.JSONObject.NULL).put("percent", step * 10).put("bytes", total))
+                        }
                     }
                 }
             }
@@ -116,6 +133,11 @@ object UpdateFunctions {
                 return SyllooEvents.payload(id, "checksum")
             }
 
+            return open(apk, id)
+        }
+
+        /** The installer for a checked APK, or Android's setting first (the APK stays for the next try). */
+        private fun open(apk: File, id: String?): org.json.JSONObject {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
                 context.startActivity(
                     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))

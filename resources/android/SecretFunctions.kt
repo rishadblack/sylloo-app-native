@@ -56,7 +56,9 @@ class SecretVault(context: Context) {
         }
     }
 
-    fun set(name: String, value: String) {
+    // One writer at a time in the app (the screen and a background run): two first runs each made a new key under the
+    // same alias, and a secret kept with the first could never be read again (audit). The temporary file is shared too.
+    fun set(name: String, value: String) = synchronized(SecretVault) {
         folder.mkdirs()
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, keyOrNew())
@@ -78,7 +80,7 @@ class SecretVault(context: Context) {
 
     private fun keystore(): KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
-    private fun keyOrNew(): SecretKey {
+    private fun keyOrNew(): SecretKey = synchronized(SecretVault) {
         (keystore().getKey(ALIAS, null) as? SecretKey)?.let { return it }
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)

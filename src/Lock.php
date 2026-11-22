@@ -16,6 +16,10 @@ class Lock
      */
     public function status(): ?string
     {
+        if (! self::switchedOn()) {
+            return null;
+        }
+
         $status = Bridge::call('Lock.Status')['status'] ?? null;
 
         return is_string($status) ? $status : null;
@@ -31,11 +35,23 @@ class Lock
      */
     public function prompt(string $title, ?string $subtitle = null, ?string $cancel = null, ?string $id = null): bool
     {
+        if (! self::switchedOn()) {
+            return false;
+        }
+
         return (bool) (Bridge::call('Lock.Prompt', array_filter([
             'title' => $title,
             'subtitle' => $subtitle,
             'cancel' => $cancel,
             'id' => $id,
         ], fn ($value) => $value !== null))['started'] ?? false);
+    }
+
+    /**
+     * Config `sylloo-app-native.features.fingerprint` (audit S6): off, the APK has no USE_BIOMETRIC and nothing is asked.
+     */
+    public static function switchedOn(): bool
+    {
+        return (bool) config('sylloo-app-native.features.fingerprint', true);
     }
 }

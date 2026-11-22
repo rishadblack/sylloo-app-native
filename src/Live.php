@@ -30,7 +30,10 @@ class Live
      * Open the socket (or, when it is already open to this address, say {@see LiveConnected} again). Answers
      * `connecting`, `connected`, `not_set_up`, or `failed` (a refused address, no phone).
      *
-     * @param  array{host?: string|null, port?: int|string|null, scheme?: string|null, key?: string|null}  $socket
+     * `origin` is the business's own address (`https://shop.sylloo.app`), sent as the socket's Origin header: the
+     * office's Reverb refuses a socket without an allowed one. Left out when it is not a bare scheme://host[:port].
+     *
+     * @param  array{host?: string|null, port?: int|string|null, scheme?: string|null, key?: string|null, origin?: string|null}  $socket
      */
     public function start(array $socket): string
     {
@@ -42,12 +45,15 @@ class Live
             return 'failed';
         }
 
-        $answer = Bridge::call('Live.Start', [
+        $origin = is_string($socket['origin'] ?? null) ? strtolower(trim($socket['origin'])) : null;
+
+        $answer = Bridge::call('Live.Start', array_filter([
             'host' => (string) $socket['host'],
             'port' => is_numeric($socket['port'] ?? null) ? (int) $socket['port'] : null,
             'scheme' => (string) ($socket['scheme'] ?? 'https'),
             'key' => (string) $socket['key'],
-        ]);
+            'origin' => $origin !== null && preg_match('#^https?://[a-z0-9.-]{1,253}(:[0-9]{1,5})?$#', $origin) === 1 ? $origin : null,
+        ], fn ($value) => $value !== null));
 
         return is_string($answer['status'] ?? null) ? $answer['status'] : 'failed';
     }

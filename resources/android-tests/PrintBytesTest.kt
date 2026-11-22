@@ -8,6 +8,17 @@ import org.junit.Test
 
 /** The receipt printer's bytes and rules (till plan §7.1), checked on the computer: `gradlew testDebugUnitTest`. */
 class PrintBytesTest {
+    @Test
+    fun aLargePictureIsDecodedSmallerAndTheReceiptIsDrawnAtThePrintersDots() {
+        assertEquals(1, PrintRules.sampleSize(576, 2000, PrintRules.DOTS_80))
+        assertEquals(8, PrintRules.sampleSize(4000, 3000, PrintRules.DOTS_58))
+        assertEquals(4, PrintRules.sampleSize(1000, 200_000, PrintRules.DOTS_80))
+        assertNull(PrintRules.sampleSize(0, 10, PrintRules.DOTS_80))
+        // A density-1.0 till lays the 80 mm page out 272 px wide: drawn scaled up as vectors to 576 dots.
+        assertEquals(576f / 272f, PrintRules.drawScale(PrintRules.cssWidth(PrintRules.DOTS_80), PrintRules.DOTS_80), 0.0001f)
+        assertEquals(1f, PrintRules.drawScale(576, PrintRules.DOTS_80), 0.0001f)
+    }
+
 
     private fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
 
@@ -111,7 +122,7 @@ class PrintBytesTest {
         assertEquals("usb:0416:5011", PrinterTarget.Usb(0x0416, 0x5011).text())
         assertEquals("net:192.168.1.50:9100", PrinterTarget.parse("net:192.168.1.50")!!.text())
 
-        for (bad in listOf(null, "", "bt:", "bt:AA:BB", "usb:416:5011", "net:", "net:a b", "net:host:0", "net:host:70000", "net:http://x", "lpt:1", "AA:BB:CC:DD:EE:FF")) {
+        for (bad in listOf(null, "", "bt:", "bt:AA:BB", "usb:416:5011", "net:", "net:a b", "net:host:0", "net:host:70000", "net:localhost", "net:printer.localhost:9100", "net:127.0.0.1", "net:0.0.0.0:9100", "net:192.168.1.50:22", "net:192.168.1.50:1023", "net:http://x", "lpt:1", "AA:BB:CC:DD:EE:FF")) {
             assertNull(bad, PrinterTarget.parse(bad))
         }
     }

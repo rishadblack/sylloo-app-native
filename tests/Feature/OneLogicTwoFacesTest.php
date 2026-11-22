@@ -50,7 +50,9 @@ dataset('screens and steps', function () {
             TestDevice::bind();
         }, [[[], 'browser']], 'waiting'],
         'create PIN' => [Web\CreatePin::class, Faces\CreatePin::class, function () {
-            Handover::put('member', TestDevice::bind()->addMember(pin: null)->memberKey());
+            $key = TestDevice::bind()->addMember(pin: null)->memberKey();
+            Handover::put('member', $key);
+            Handover::put(Handover::CREATE_PIN_FOR, $key);
         }, [], null],
         'PIN pad' => [Web\Pin::class, Faces\Pin::class, function () {
             Handover::put('member', TestDevice::bind()->addMember()->memberKey());
@@ -145,10 +147,14 @@ dataset('journeys', function () {
             TestDevice::bind()->addMember('member-1', 'Rahim');
         }, [[[], 'pick', 'member-1']], ['go' => 'pin']],
         'create PIN: two different PINs' => [Web\CreatePin::class, Faces\CreatePin::class, function () {
-            Handover::put('member', TestDevice::bind()->addMember(pin: null)->memberKey());
+            $key = TestDevice::bind()->addMember(pin: null)->memberKey();
+            Handover::put('member', $key);
+            Handover::put(Handover::CREATE_PIN_FOR, $key);
         }, [[['pin' => '1357', 'pin_confirmation' => '2468'], 'save']], ['go' => null, 'errors' => ['pin_confirmation' => 'The two PINs are not the same.']]],
         'create PIN: saved' => [Web\CreatePin::class, Faces\CreatePin::class, function () {
-            Handover::put('member', TestDevice::bind()->addMember(pin: null)->memberKey());
+            $key = TestDevice::bind()->addMember(pin: null)->memberKey();
+            Handover::put('member', $key);
+            Handover::put(Handover::CREATE_PIN_FOR, $key);
         }, [[['pin' => '1357', 'pin_confirmation' => '1357'], 'save']], ['go' => 'home']],
         'PIN pad: wrong, then right' => [Web\Pin::class, Faces\Pin::class, function () {
             Handover::put('member', TestDevice::bind()->addMember()->memberKey());

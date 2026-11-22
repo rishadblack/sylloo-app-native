@@ -2,6 +2,109 @@
 
 All notable changes to `rishadblack/sylloo-app-native` are documented in this file.
 
+## 0.3.2 - 2026-11-22
+
+### Security and fixes (audit 2026-11-21; needs the base's next release for C1, H3 and the poll part of H2)
+
+- H1: Back on a shared screen the device must pass first (Activate, a state, Sign in, PIN, Create PIN, Lock) does
+  nothing while the device is not ready; before, it showed the app screen underneath (Home below Lock).
+- H1/H2: `NeedsReadyDevice` also asks on each tap of the person (the idle lock is checked before the action runs; the
+  tap starts the idle time again) and in `onResume()` (a screen of the app with its own `onResume()` calls
+  `deviceReady()` there).
+- H2: `ReadyDevice::screen(bool $touch = false)`: a poll no longer starts the idle time again, so a till that polls
+  every minute locks when left alone. `deviceReady()` (a screen opens) still does.
+- S2: a fingerprint answer counts only for the prompt this app opened, once, within 2 minutes (`Fingerprint::ASKED_KEY`);
+  the shortcut is turned on or off only on an unlocked phone; Android is asked for strong (class 3) biometrics only.
+- S1: the cloud window's Kotlin filter refuses every port but the office's (`office_port` from `erp.base_url`, sent by
+  `CloudWindow`), as `WindowRules` does; four port cases in the shared window cases.
+- S3: a call recording whose name time is more than 15 s before the call's start, or that closed more than 15 s before
+  its end, is not this call; the time in a name is read only as a whole run of digits, so a phone number keeps its
+  digits for the other-number guard.
+- H4: the SMS background job uses a flag instead of a thread-owned lock, which stayed taken when the run resumed on
+  another thread after `setForeground()` and silently stopped every later run.
+- H5: each reminder button has its own intent (`sylloo-notice://<action>/<id>`), so neighbouring ids no longer share one.
+- H6: when Android hands back a cached (stale) fix, the location reading listens for a new one instead of timing out.
+- H7: Bluetooth and network print writes have a deadline (15 s + 1 s per 4 KB, at most 2 min); then the job answers
+  `failed` / `timeout`. A Bluetooth socket that did not connect is closed.
+- S4: a network printer target on this device (`localhost`, `*.localhost`, `127.x`, `0.x`) or below port 1024 is refused
+  (`PrinterTarget` and Kotlin `PrinterTarget`); the address is resolved first and a loopback, any-local or multicast
+  one is refused too.
+- S5: the cloud window's downloads follow redirects themselves (at most 5, https, or http after http, no user info)
+  and send the window's cookies only to the page's own scheme, host and port (`WindowFilter.cookieFor`); Android's
+  download manager kept them on a redirect to file storage on another host.
+- S6: location, fingerprint and APK install permissions left `nativephp.json` for switches (`features.location`,
+  `.fingerprint`, `.app_update`, env `SYLLOO_NATIVE_LOCATION` / `_FINGERPRINT` / `_APP_UPDATE`, on by default).
+  Off, the permission is not in the APK and `Lock`, `Location::fix()` and `Update::install()` answer without asking
+  the phone. **The till sets location and fingerprint off.**
+- S7: the build hook writes a file only when it changed, fails the build when a write fails or the manifest is
+  missing or still allows backup, and says "app backup turned off" or "already off".
+- S8: call recording copies older than a week are swept, and all of them when the feature is off (also by
+  `Calls.RecordingDrop`).
+
+### Fixes (audit 2026-11-21, medium bugs)
+
+- B1: the call list's last id stops before a call to an unknown number while the app's key list is empty or cut at
+  5,000 (`CallRules.complete`), so a work call is never passed over for good.
+- B2: a recording the recorder may still be writing (changed in the last 10 minutes) that cannot be copied answers
+  `none` (asked again) instead of the final `unsupported`.
+- B3: `Notices::schedule()` answers `notifications_off` (kept and armed) while Android does not show the app's
+  notices; the alarms are armed again after a clock or time zone change, a change of the exact-alarm permission and
+  at each start (`Notice.Opened` with `rearm`); a tap carries a `tap` id, and `Notices::firstTap()` handles it once
+  (the event and the kept answer).
+- B4: a background send counts as done only when the command prints `DONE` or `NOTHING`; a run without either (a
+  fatal PHP error) is tried 5 times, then given up. A new schedule replaces a run waiting for its backoff, and
+  `period_minutes` 0 stops the repeating run.
+- B5: a crashed or killed web view renderer no longer ends the app: the cloud window opens a new web view on the last
+  page (at most 3 a minute, then `on_failed` with `renderer_gone`); the print page and pop-up catcher drop theirs.
+- B6: links with `|`, `{`, `}`, `^` or a backtick in their path, query or fragment work in the cloud window (escaped
+  for the Kotlin parser only; never in the host, never `\`). Two new shared window cases.
+- B7: printing: a PNG is decoded off the main thread at most twice the paper's width; the receipt is drawn at the
+  printer's dots (sharp on a density-1.0 till); jobs run one at a time in order.
+- B8: an over-long keyboard scan is dropped whole (with its Enter), not delivered as its last characters; a Code 39
+  from the camera counts only when two frames agree.
+- B9: a permission or screen answer reaches PHP when Android made the activity again meanwhile (`OneAnswer`).
+- B10: a GPS fix within 100 m wins over a network fix with a smaller accuracy number: its time is satellite time.
+- B11: the print page's web view is dropped when Android's print screen is done, not after 60 s.
+
+### Performance and battery (audit 2026-11-21)
+
+- P1: screens that poll wake every 2 seconds (was every second) and build the base's view once per wake (the face
+  keeps it for the turn; the base's `placeLines()` takes the built view).
+- P2: the lock screen asks the phone and the person's choice for the fingerprint shortcut once per 30 seconds, not
+  for every PIN digit.
+- P3: the SMS job's own checks grow apart while nothing waits (5, 10, 20, then every 30 minutes); a run that sends
+  starts over at the check time. The wake push still starts a run at once.
+- P4: the live socket closes a minute after the app leaves the screen and opens again when it comes back
+  (`LiveConnected` with `reconnected`).
+- P5: the two wakes of one call end start one background run, online only, tried again after 1, 2, 3… minutes.
+- P6: a recording asked for again uses the copy and its SHA-256 made before; one folder listing serves the calls of
+  one run (20 s).
+- P7: an update APK downloaded before is checked and used again after the "install unknown apps" setting; the
+  download sends `UpdateProgress` (new event, tenths).
+- P8: the QR screen keeps one decoder and one frame buffer.
+
+### Low and quality (audit 2026-11-21)
+
+- Unused camera photos for an upload are deleted at once, the others after an hour.
+- The Keystore key is made, and a secret written, by one thread at a time.
+- `Documents::forget()` and `Camera::forget()` delete only a file right inside their own folder (real path).
+- `Sms::send()` with a slot never sends from another SIM: an empty slot answers `no_sim`.
+- Seven base icons got a native icon (`arrow-clockwise`, `arrow-left`, `chat-dots`, `play-circle`, `shield-check`,
+  `shop`, `x-circle`); a test checks every icon the base names.
+- `.gitattributes` ships `resources/android-tests` and `tests/Fixtures/window-cases.json`, which the build hook
+  copies; `nativephp/mobile` is `~4.8.0` (the Kotlin uses its internals).
+- `PluginTest` looks for each bridge class inside its own object's braces.
+
+### Added since 0.3.1 (not listed before)
+
+- 4552812: Share file, document picker and second screen jobs (off by default); the live job; the call recording
+  folder.
+- ed88482: the bundled Bangla font (`SYLLOO_NATIVE_BANGLA_FONT`, off by default); the push permission, push token and
+  update events broadcast globally, and `SyllooEvents` tries a dropped queue write again; `ShareFunctions` renamed
+  `FileShareFunctions`.
+- 9ba1032: fields keep what was typed above a notice; back arrow on screens opened on top; the QR scanner's Cancel in
+  the app's look and language; PIN pad digits in Bangla.
+
 ## 0.3.1 - 2026-11-18
 
 ### Fixed

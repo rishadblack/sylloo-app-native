@@ -21,6 +21,28 @@ class RecordingRulesTest {
     private fun file(name: String, modified: Long = end + 2_000L, size: Long = 500_000L) = RecordingFile(name, modified, size)
 
     @Test
+    fun copiesAreSweptAfterAWeekAndAllOfThemWhenSwitchedOff() {
+        val now = 1_800_000_000_000L
+        val copies = listOf("a.mp4" to now - 60_000L, "b.mp4" to now - RecordingRules.KEEP_COPY_MS - 1L)
+        assertEquals(listOf("b.mp4"), RecordingRules.staleCopies(copies, now, on = true))
+        assertEquals(listOf("a.mp4", "b.mp4"), RecordingRules.staleCopies(copies, now, on = false))
+    }
+
+    @Test
+    fun aListingIsUsedAgainForAMomentWhenItCoversTheSearch() {
+        assertTrue(RecordingRules.listingServes(1_000L, 500L, 600L, 10_000L))
+        assertFalse(RecordingRules.listingServes(1_000L, 700L, 600L, 10_000L))
+        assertFalse(RecordingRules.listingServes(1_000L, 500L, 600L, 1_000L + RecordingRules.LISTING_REUSE_MS + 1))
+    }
+
+    @Test
+    fun aFileTheRecorderMayStillBeWritingIsAskedAgainLater() {
+        val now = 1_800_000_000_000L
+        assertEquals("none", RecordingRules.failedCopy(now - 30_000L, now))
+        assertEquals("unsupported", RecordingRules.failedCopy(now - RecordingRules.STILL_WRITING_MS - 1L, now))
+    }
+
+    @Test
     fun theTimeInANameIsReadAsThePhonesLocalTime() {
         assertEquals(start, RecordingRules.nameTime("Call recording Karim_20260302_145000.m4a", dhaka))
         assertEquals(start, RecordingRules.nameTime("260302_145000.amr", dhaka))
@@ -36,6 +58,9 @@ class RecordingRulesTest {
         assertFalse(RecordingRules.otherNumber("Karim Stores 260302_145000.m4a", key))
         assertTrue(RecordingRules.otherNumber("01911999999_20260302_145000.m4a", key))
         assertTrue(RecordingRules.otherNumber("+8801911999999.m4a", null))
+        // The time is never read out of the middle of a number (audit S3).
+        assertTrue(RecordingRules.otherNumber("+8801720260302_145000.m4a", key))
+        assertNull(RecordingRules.nameTime("8801720260302145000.m4a", dhaka))
     }
 
     @Test
@@ -65,6 +90,10 @@ class RecordingRulesTest {
         assertEquals("ambiguous", RecordingRules.match(listOf(file("A.m4a"), file("B.m4a", end + 10_000L)), start, 245, key, dhaka).status)
         // A name with another time is not this call, even when the file closed at the call's end.
         assertEquals("none", RecordingRules.match(listOf(file("C 20260302_110000.m4a")), start, 245, key, dhaka).status)
+        // A recording that started before the call, or closed well before its end, is the call before it (audit S3).
+        assertEquals("none", RecordingRules.match(listOf(file("D 20260302_144910.m4a")), start, 245, key, dhaka).status)
+        assertEquals("found", RecordingRules.match(listOf(file("E 20260302_144950.m4a")), start, 245, key, dhaka).status)
+        assertEquals("none", RecordingRules.match(listOf(file("F.m4a", end - 40_000L)), start, 245, key, dhaka).status)
     }
 
     @Test

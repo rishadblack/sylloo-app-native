@@ -63,6 +63,21 @@ object RecordingFunctions {
 
     fun copies(context: Context): File = File(context.filesDir, DIR).apply { mkdirs() }
 
+    private class Listing(val tree: Uri, val since: Long, val at: Long, val files: List<Pair<RecordingFile, Uri>>)
+
+    @Volatile private var lastListing: Listing? = null
+
+    /**
+     * Deletes copies older than a week, and every copy when the feature is switched off (audit S8: they were never
+     * swept, and stayed for good once the feature was off). Runs on every recording call, on or off.
+     */
+    fun sweep(context: Context) {
+        val folder = File(context.filesDir, DIR)
+        val files = folder.listFiles() ?: return
+        val stale = RecordingRules.staleCopies(files.map { it.name to it.lastModified() }, System.currentTimeMillis(), on(context)).toSet()
+        files.filter { it.name in stale }.forEach { it.delete() }
+    }
+
     /** `{id?}` opens the folder chooser; `{forget: true}` lets the folder go. Answer as CallsFolderAnswered. */
     class Folder(private val context: Context) : BridgeFunction {
         override fun execute(parameters: Map<String, Any>): Map<String, Any> {
@@ -133,6 +148,7 @@ object RecordingFunctions {
 
     class FolderStatus(private val context: Context) : BridgeFunction {
         override fun execute(parameters: Map<String, Any>): Map<String, Any> {
+            sweep(context)
             if (!on(context)) return BridgeResponse.success(mapOf("on" to false, "folder" to false))
             val name = folderName(context)
 
@@ -147,6 +163,7 @@ object RecordingFunctions {
      */
     class Recording(private val context: Context) : BridgeFunction {
         override fun execute(parameters: Map<String, Any>): Map<String, Any> {
+            sweep(context)
             if (!on(context)) return status("not_set_up")
             val tree = folder(context) ?: return status("no_folder")
 
@@ -159,7 +176,17 @@ object RecordingFunctions {
             if (RecordingRules.copyName(callId, "mp4") == null) return status("invalid")
 
             return try {
-                val listed = list(tree, startedAt - 3_600_000L)
+                // The copy made for this call before (the app asks again after a failed send): no new listing, re-wrap
+                // or hash (audit P6).
+                for (kept in setOf("mp4", "mp3", "wav", "ogg")) {
+                    val copy = File(copies(context), RecordingRules.copyName(callId, kept)!!)
+                    val sum = File(copy.path + ".sha256")
+                    if (copy.length() in 1..maxBytes && sum.isFile) {
+                        return BridgeResponse.success(mapOf("status" to "found", "path" to copy.absolutePath, "extension" to kept, "size" to copy.length(), "sha256" to sum.readText().trim()))
+                    }
+                }
+
+                val listed = listed(tree, startedAt - 3_600_000L)
                 val match = RecordingRules.match(listed.map { it.first }, startedAt, seconds, key, TimeZone.getDefault().getOffset(startedAt).toLong(), maxMinutes, maxBytes)
                 if (match.status != "found" || match.file == null) return status(match.status)
 
@@ -170,15 +197,18 @@ object RecordingFunctions {
                 val made = if (extension == "mp4") rewrap(source, copy) else copyAsIs(source, copy)
                 if (!made || copy.length() <= 0 || copy.length() > maxBytes) {
                     copy.delete()
-                    return status(if (made) "too_long" else "unsupported")
+                    return status(if (made) "too_long" else RecordingRules.failedCopy(match.file.modifiedMs, System.currentTimeMillis()))
                 }
+
+                val hash = sha256(copy)
+                File(copy.path + ".sha256").writeText(hash)
 
                 BridgeResponse.success(mapOf(
                     "status" to "found",
                     "path" to copy.absolutePath,
                     "extension" to extension,
                     "size" to copy.length(),
-                    "sha256" to sha256(copy),
+                    "sha256" to hash,
                 ))
             } catch (e: SecurityException) {
                 status("no_folder")
@@ -189,6 +219,20 @@ object RecordingFunctions {
         }
 
         private fun status(value: String) = BridgeResponse.success(mapOf("status" to value))
+
+        /** [list], or the listing a moment ago when it covers [sinceMs] (several calls in one run). */
+        private fun listed(tree: Uri, sinceMs: Long): List<Pair<RecordingFile, Uri>> {
+            val now = android.os.SystemClock.elapsedRealtime()
+            synchronized(RecordingFunctions) {
+                val kept = lastListing
+                if (kept != null && kept.tree == tree && RecordingRules.listingServes(kept.at, kept.since, sinceMs, now)) {
+                    return kept.files.filter { it.first.modifiedMs >= sinceMs }
+                }
+            }
+            val files = list(tree, sinceMs)
+            synchronized(RecordingFunctions) { lastListing = Listing(tree, sinceMs, now, files) }
+            return files
+        }
 
         /** The folder's files (and one level of folders below it), changed since [sinceMs]: name, time, size and where. */
         private fun list(tree: Uri, sinceMs: Long): List<Pair<RecordingFile, Uri>> {
@@ -294,13 +338,15 @@ object RecordingFunctions {
     /** `{call_id}`: removes the app's copy of that call's recording (sent, refused, or the call undone). */
     class RecordingDrop(private val context: Context) : BridgeFunction {
         override fun execute(parameters: Map<String, Any>): Map<String, Any> {
-            if (!on(context)) return BridgeResponse.success(mapOf("dropped" to false))
+            // Also when switched off: the app drops the copies it was still holding (audit S8).
+            sweep(context)
             val callId = parameters["call_id"] as? String
             var dropped = false
 
             for (extension in setOf("mp4", "mp3", "wav", "ogg")) {
                 val name = RecordingRules.copyName(callId, extension) ?: break
-                dropped = File(copies(context), name).delete() || dropped
+                File(File(context.filesDir, DIR), "$name.sha256").delete()
+                dropped = File(File(context.filesDir, DIR), name).delete() || dropped
             }
 
             return BridgeResponse.success(mapOf("dropped" to dropped))

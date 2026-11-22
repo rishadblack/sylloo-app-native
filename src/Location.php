@@ -21,6 +21,10 @@ class Location
      */
     public function fix(int $seconds = 10, ?string $id = null): bool
     {
+        if (! (bool) config('sylloo-app-native.features.location', true)) {
+            return false; // Switched off (audit S6): the APK has no location permission.
+        }
+
         $seconds = max(self::MIN_SECONDS, min(self::MAX_SECONDS, $seconds));
 
         return (bool) (Bridge::call('Location.Fix', array_filter([

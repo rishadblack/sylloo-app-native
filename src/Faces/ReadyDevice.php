@@ -11,11 +11,14 @@ use Rishadblack\SyllooAppBase\Screens\FirstScreen;
 final class ReadyDevice
 {
     /**
-     * The shared screen (a name of NativeRoutes::FACES) the phone must show first, or null when it is ready (then the
-     * idle time starts again, as each page the person opens does on the web).
+     * The shared screen (a name of NativeRoutes::FACES) the phone must show first, or null when it is ready.
+     *
+     * Only a look that is the person's doing (a screen opens, a tap: `$touch = true`) starts the idle time again. A
+     * timed poll asks with the default `false`, so it locks a till left alone but never keeps it open (audit H2: the
+     * till's poll every minute used to reset the idle time, so it never locked).
      */
-    public static function screen(): ?string
+    public static function screen(bool $touch = false): ?string
     {
-        return app(FirstScreen::class)->name();
+        return app(FirstScreen::class)->name($touch);
     }
 }

@@ -54,12 +54,13 @@ class Documents
      */
     public function forget(string $path): bool
     {
-        $path = str_replace('\\', '/', $path);
+        // Only a file right inside the folder, its real place (audit: any path with the folder's name somewhere passed).
+        $real = realpath($path);
 
-        if (str_contains($path, '/../') || ! str_contains($path, '/'.self::FOLDER.'/') || ! is_file($path)) {
+        if ($real === false || ! is_file($real) || basename(dirname($real)) !== self::FOLDER) {
             return false;
         }
 
-        return @unlink($path);
+        return @unlink($real);
     }
 }

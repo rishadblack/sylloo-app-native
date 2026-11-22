@@ -3,6 +3,8 @@ package com.rishadblack.plugins.sylloo_app_native
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,6 +22,39 @@ class WindowFilterTest {
     private fun list(array: JSONArray): List<String> = (0 until array.length()).map { array.getString(it) }
 
     @Test
+    fun aDownloadSendsTheCookiesOnlyToThePagesOwnOrigin() {
+        val page = "https://demo.sylloo.app/member/files/7"
+        assertTrue(WindowFilter.cookieFor(page, "https://demo.sylloo.app/member/files/7/raw"))
+        assertTrue(WindowFilter.cookieFor(page, "https://DEMO.sylloo.app:443/x"))
+        assertFalse(WindowFilter.cookieFor(page, "https://files.example-storage.com/b/7?sig=x"))
+        assertFalse(WindowFilter.cookieFor(page, "http://demo.sylloo.app/member/files/7"))
+        assertFalse(WindowFilter.cookieFor(page, "https://demo.sylloo.app:8443/x"))
+        assertFalse(WindowFilter.cookieFor(page, "https://demo.sylloo.app.evil.test/x"))
+
+        assertEquals("https://demo.sylloo.app/member/raw/7", WindowFilter.redirectTarget(page, "/member/raw/7"))
+        assertEquals("https://s3.example.com/b?x=1", WindowFilter.redirectTarget(page, "https://s3.example.com/b?x=1"))
+        assertNull(WindowFilter.redirectTarget(page, "http://s3.example.com/b"))
+        assertNull(WindowFilter.redirectTarget(page, "file:///etc/hosts"))
+        assertNull(WindowFilter.redirectTarget(page, "https://user:pw@s3.example.com/b"))
+    }
+
+    @Test
+    fun aLostRendererIsReplacedAtMostThreeTimesAMinute() {
+        assertTrue(WindowFilter.mayRecover(emptyList(), 100_000L))
+        assertTrue(WindowFilter.mayRecover(listOf(10_000L, 50_000L, 90_000L), 100_000L))
+        assertFalse(WindowFilter.mayRecover(listOf(50_000L, 60_000L, 90_000L), 100_000L))
+    }
+
+    @Test
+    fun looseCharactersAreEscapedOnlyAfterTheHost() {
+        assertEquals("https://a.test/x?q=%7Ca%7D", WindowFilter.escapeLoose("https://a.test/x?q=|a}"))
+        assertEquals("https://evil.test|a.test/x", WindowFilter.escapeLoose("https://evil.test|a.test/x"))
+        // A backslash is never escaped: a browser reads it as "/", which would move the host.
+        assertEquals("https://evil.test\\@a.test/x", WindowFilter.escapeLoose("https://evil.test\\@a.test/x"))
+        assertFalse(WindowFilter.mayShow("https://evil.test\\@demo.sylloo.app/member", listOf("demo.sylloo.app"), listOf("/member"), false))
+    }
+
+    @Test
     fun agreesWithThePhpRulesOnEveryCase() {
         val all = cases()
         assertTrue(all.length() > 10)
@@ -31,10 +66,11 @@ class WindowFilterTest {
             val hosts = list(case.getJSONArray("hosts"))
             val paths = list(case.getJSONArray("paths"))
             val allowHttp = case.getBoolean("allow_http")
+            val officePort = case.optInt("office_port", 0)
 
-            assertEquals(name, case.getBoolean("show"), WindowFilter.mayShow(url, hosts, paths, allowHttp))
-            assertEquals(name, case.getString("decide").uppercase(), WindowFilter.decide(url, hosts, paths, allowHttp, false).name)
-            assertEquals("$name (redirect)", case.getString("decide_redirect").uppercase(), WindowFilter.decide(url, hosts, paths, allowHttp, true).name)
+            assertEquals(name, case.getBoolean("show"), WindowFilter.mayShow(url, hosts, paths, allowHttp, officePort))
+            assertEquals(name, case.getString("decide").uppercase(), WindowFilter.decide(url, hosts, paths, allowHttp, false, officePort).name)
+            assertEquals("$name (redirect)", case.getString("decide_redirect").uppercase(), WindowFilter.decide(url, hosts, paths, allowHttp, true, officePort).name)
         }
     }
 

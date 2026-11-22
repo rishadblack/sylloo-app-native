@@ -30,6 +30,10 @@ class Update
             throw new InvalidArgumentException('An update needs its SHA-256.');
         }
 
+        if (! (bool) config('sylloo-app-native.features.app_update', true)) {
+            return false; // Switched off (audit S6): the APK may not install packages.
+        }
+
         return (bool) (Bridge::call('Update.Install', array_filter([
             'url' => $url,
             'sha256' => $sha256,

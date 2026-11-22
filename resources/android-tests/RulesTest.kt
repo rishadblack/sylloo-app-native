@@ -29,9 +29,13 @@ class RulesTest {
         assertEquals(60_000L, LocationRules.timeout(600_000))
         assertTrue(LocationRules.isFresh(5_000, 5_500))
         assertFalse(LocationRules.isFresh(1_000, 5_000))
-        assertTrue(LocationRules.better(5f, false, 10f, true))
         assertTrue(LocationRules.better(10f, true, 10f, false))
         assertFalse(LocationRules.better(10f, false, 10f, true))
+        // Audit B10: a useful GPS fix keeps its satellite time even when a network fix has a smaller number.
+        assertTrue(LocationRules.better(25f, true, 12f, false))
+        assertFalse(LocationRules.better(5f, false, 10f, true))
+        assertTrue(LocationRules.better(40f, false, 300f, true))
+        assertTrue(LocationRules.better(3f, false, 5f, false))
     }
 
     @Test
@@ -68,6 +72,30 @@ class RulesTest {
     }
 
     @Test
+    fun aBackgroundRunCountsAsSentOnlyWhenTheCommandSaysSo() {
+        assertEquals("success", SyncRules.outcome("Sending\nDONE\n", 0))
+        assertEquals("success", SyncRules.outcome("NOTHING", 0))
+        assertEquals("retry", SyncRules.outcome("RETRY", 9))
+        // Audit B4: a fatal PHP error prints neither; tried again a few times, then given up.
+        assertEquals("retry", SyncRules.outcome("PHP Fatal error: Allowed memory size exhausted", 0))
+        assertEquals("failure", SyncRules.outcome("", SyncRules.MAX_SILENT_TRIES - 1))
+        assertEquals("retry", SyncRules.outcome("NOT DONE YET", 0))
+
+        assertEquals("replace", SyncRules.policy(listOf("ENQUEUED")))
+        assertEquals("replace", SyncRules.policy(emptyList()))
+        assertEquals("append", SyncRules.policy(listOf("RUNNING")))
+    }
+
+    @Test
+    fun anUpdateDownloadTellsItsProgressInTenths() {
+        assertNull(UpdateRules.step(500, -1))
+        assertEquals(0, UpdateRules.step(0, 1000))
+        assertEquals(4, UpdateRules.step(450, 1000))
+        assertEquals(10, UpdateRules.step(1000, 1000))
+        assertEquals(10, UpdateRules.step(2000, 1000))
+    }
+
+    @Test
     fun updatesComeOnlyFromTheReleaseHostsWithTheirSha() {
         assertTrue(UpdateRules.isAllowedUrl("https://github.com/rishadblack/x/releases/download/v1/app.apk"))
         assertTrue(UpdateRules.isAllowedUrl("https://objects.githubusercontent.com/x"))
@@ -85,6 +113,8 @@ class RulesTest {
 
     @Test
     fun savedFileNamesHaveNoFolders() {
+        val now = 10_000_000L
+        assertEquals(listOf("old.jpg"), WindowFileNames.staleUploads(listOf("old.jpg" to now - WindowFileNames.UPLOAD_KEEP_MS - 1, "new.jpg" to now - 1_000L), now))
         assertEquals("report.pdf", WindowFileNames.safe("../../report.pdf"))
         assertEquals("a_b.pdf", WindowFileNames.safe("a:b.pdf"))
         assertEquals("download", WindowFileNames.safe(".."))

@@ -2,7 +2,6 @@ package com.rishadblack.plugins.sylloo_app_native
 
 import android.Manifest
 import android.app.Activity
-import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -11,7 +10,11 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
 import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
 import android.print.PrintManager
 import android.provider.MediaStore
 import android.util.Base64
@@ -24,11 +27,20 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * The names of saved files (pure, JVM-tested): no folders, no hidden files, a sane length, an extension from the type.
  */
 object WindowFileNames {
+    /** A camera photo for an upload is kept this long: the page sends it within the minute it was chosen. */
+    const val UPLOAD_KEEP_MS = 60L * 60_000L
+
+    /** The upload photos (name to last change) to delete at [now] (audit: they stayed until Window.Clear). */
+    fun staleUploads(files: List<Pair<String, Long>>, now: Long): List<String> =
+        files.filter { (_, modified) -> now - modified > UPLOAD_KEEP_MS }.map { it.first }
     fun safe(name: String?, fallback: String = "download"): String {
         val base = (name ?: "").substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[\\u0000-\\u001f<>:\"|?*]"), "_")
@@ -64,6 +76,7 @@ object WindowFiles {
         val multiple = params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
 
         val started = SyllooCoordinator.run { coordinator, activity ->
+            sweepUploads(activity)
             val pick = { cameraFile: File? ->
                 val cameraIntent = cameraFile?.let { file ->
                     val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
@@ -91,6 +104,8 @@ object WindowFiles {
                             cameraFile != null && cameraFile.length() > 0 -> arrayOf(FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", cameraFile))
                             else -> null
                         }
+                        // The camera was offered but not used (another file, or nothing): its empty photo goes now.
+                        if (cameraFile != null && uris?.any { it.lastPathSegment == cameraFile.name } != true) cameraFile.delete()
                         callback.onReceiveValue(uris)
                     }
                 } catch (e: Exception) {
@@ -110,6 +125,12 @@ object WindowFiles {
 
         if (!started) callback.onReceiveValue(null)
         return true
+    }
+
+    private fun sweepUploads(context: android.content.Context) {
+        val files = File(context.cacheDir, "sylloo-uploads").listFiles() ?: return
+        val stale = WindowFileNames.staleUploads(files.map { it.name to it.lastModified() }, System.currentTimeMillis()).toSet()
+        files.filter { it.name in stale }.forEach { it.delete() }
     }
 }
 
@@ -136,27 +157,49 @@ object WindowExternal {
 }
 
 /**
- * Downloads of the cloud window: files of the business go to Downloads through Android's download manager with the
- * window's cookies (its notice has "Open"); a page-made file is saved there directly.
+ * Downloads of the cloud window: files of the business go to Downloads with the window's cookies; a page-made file is
+ * saved there directly. The app follows the redirects itself (at most [MAX_REDIRECTS]) and sends the cookies only to
+ * the page's own origin (WindowFilter.cookieFor): Android's download manager kept the cookie header on a redirect to
+ * another host, such as the office's file storage (audit S5).
  */
 object WindowDownloads {
+    const val MAX_REDIRECTS = 5
+
     fun download(context: Context, url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, name: String?) {
         val fileName = WindowFileNames.safe(name ?: URLUtil.guessFileName(url, contentDisposition, mimeType))
-        val request = DownloadManager.Request(Uri.parse(url))
-            .setMimeType(mimeType)
-            .addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url) ?: "")
-            .addRequestHeader("User-Agent", userAgent ?: "")
-            .setTitle(fileName)
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-        } else {
-            request.setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
-        }
-
-        (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
+        val cookie = CookieManager.getInstance().getCookie(url)
         Toast.makeText(context, fileName, Toast.LENGTH_SHORT).show()
+
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                var address = url
+                for (hop in 0..MAX_REDIRECTS) {
+                    val opened = (URL(address).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 15_000
+                        readTimeout = 30_000
+                        if (!userAgent.isNullOrEmpty()) setRequestProperty("User-Agent", userAgent)
+                        if (!cookie.isNullOrEmpty() && WindowFilter.cookieFor(url, address)) setRequestProperty("Cookie", cookie)
+                    }
+                    connection = opened
+                    if (opened.responseCode !in 300..399) break
+                    val next = opened.getHeaderField("Location") ?: break
+                    opened.disconnect()
+                    connection = null
+                    address = WindowFilter.redirectTarget(address, next) ?: return@Thread
+                }
+                val answer = connection ?: return@Thread
+                if (answer.responseCode !in 200..299) return@Thread
+                val mime = mimeType ?: answer.contentType ?: "application/octet-stream"
+                answer.inputStream.use { save(context, fileName, mime, it) }
+                Handler(Looper.getMainLooper()).post { Toast.makeText(context, fileName, Toast.LENGTH_SHORT).show() }
+            } catch (e: Exception) {
+                // Not saved: the page stays as it was.
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
     }
 
     fun saveData(context: Context, dataUrl: String?, name: String?) {
@@ -165,22 +208,26 @@ object WindowDownloads {
 
         Thread {
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val values = ContentValues().apply {
-                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                        put(MediaStore.Downloads.MIME_TYPE, mime)
-                    }
-                    val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return@Thread
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                } else {
-                    val folder = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return@Thread
-                    File(folder, fileName).writeBytes(bytes)
-                }
+                save(context, fileName, mime, bytes.inputStream())
                 Handler(Looper.getMainLooper()).post { Toast.makeText(context, fileName, Toast.LENGTH_SHORT).show() }
             } catch (e: Exception) {
                 // Not saved: the page stays as it was.
             }
         }.start()
+    }
+
+    private fun save(context: Context, fileName: String, mime: String, input: InputStream) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+            }
+            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+            context.contentResolver.openOutputStream(uri)?.use { input.copyTo(it) }
+        } else {
+            val folder = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return
+            File(folder, fileName).outputStream().use { input.copyTo(it) }
+        }
     }
 }
 
@@ -190,10 +237,25 @@ object WindowDownloads {
  * host) and dropped after the hand-over.
  */
 object WindowPrint {
-    fun printWindow(webView: WebView, title: String?) {
+    fun printWindow(webView: WebView, title: String?, finished: (() -> Unit)? = null) {
         val name = WindowFileNames.safe(title, "Sylloo")
         val manager = webView.context.getSystemService(Context.PRINT_SERVICE) as PrintManager
-        manager.print(name, webView.createPrintDocumentAdapter(name), PrintAttributes.Builder().build())
+        val inner = webView.createPrintDocumentAdapter(name)
+        val adapter = if (finished == null) inner else object : PrintDocumentAdapter() {
+            override fun onStart() = inner.onStart()
+
+            override fun onLayout(old: PrintAttributes?, new: PrintAttributes?, signal: CancellationSignal?, callback: LayoutResultCallback?, extras: android.os.Bundle?) =
+                inner.onLayout(old, new, signal, callback, extras)
+
+            override fun onWrite(pages: Array<out PageRange>?, file: ParcelFileDescriptor?, signal: CancellationSignal?, callback: WriteResultCallback?) =
+                inner.onWrite(pages, file, signal, callback)
+
+            override fun onFinish() {
+                inner.onFinish()
+                finished()
+            }
+        }
+        manager.print(name, adapter, PrintAttributes.Builder().build())
     }
 
     fun printPage(context: Context, url: String, title: String?) {
@@ -208,11 +270,18 @@ object WindowPrint {
             override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean =
                 !request.url.host.equals(host, ignoreCase = true)
 
+            // A crashed print page must not end the app (audit B5).
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
+                view.destroy()
+                return true
+            }
+
             override fun onPageFinished(view: WebView, finishedUrl: String?) {
                 if (printed) return
                 printed = true
-                printWindow(view, title ?: view.title)
-                Handler(Looper.getMainLooper()).postDelayed({ view.destroy() }, 60_000L)
+                // Dropped when Android's print screen is done with it (printed, saved or closed), not after a fixed
+                // minute while the person may still be choosing a printer (audit B11).
+                printWindow(view, title ?: view.title) { Handler(Looper.getMainLooper()).post { view.destroy() } }
             }
         }
         printer.loadUrl(url)

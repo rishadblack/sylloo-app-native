@@ -4,6 +4,7 @@ namespace Rishadblack\SyllooAppNative\Elements;
 
 use Native\Mobile\Edge\CallbackRegistry;
 use Native\Mobile\Edge\Element;
+use Rishadblack\SyllooAppBase\Window\WindowRules;
 use Rishadblack\SyllooAppNative\Window\WindowSession;
 
 /**
@@ -96,9 +97,28 @@ class CloudWindow extends Element
         return $this;
     }
 
+    /**
+     * The port of the office address (`erp.base_url`) when it names one other than its scheme's own, else 0: the one
+     * port {@see WindowRules::isAllowedPort()} lets the window show.
+     */
+    public static function officePort(): int
+    {
+        $office = parse_url((string) config('erp.base_url', ''));
+
+        if (! is_array($office) || ! isset($office['port'])) {
+            return 0;
+        }
+
+        $default = ['https' => 443, 'http' => 80][strtolower((string) ($office['scheme'] ?? ''))] ?? null;
+
+        return $office['port'] === $default ? 0 : (int) $office['port'];
+    }
+
     protected function resolveProps(CallbackRegistry $registry): array
     {
         $props = $this->windowProps + ['hosts' => [], 'paths' => [], 'allow_http' => false, 'keep_alive_path' => '', 'keep_alive_seconds' => 240];
+        // The office's own port (0: none), so the phone's filter refuses every other port as WindowRules does (audit S1).
+        $props['office_port'] = self::officePort();
 
         foreach ($this->callbacks as $event => $method) {
             $props['on_'.$event] = $registry->register($method);

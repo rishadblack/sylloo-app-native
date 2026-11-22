@@ -33,9 +33,12 @@
                     <native:column class="w-4 h-4 rounded-full {{ $typed >= $slot ? 'bg-theme-primary' : 'bg-theme-surface-variant' }}" />
                 @endfor
             </native:row>
-            @if ($error !== null)
-                <native:text class="text-sm text-red-600">{{ $error }}</native:text>
-            @endif
+            {{-- The error has its own fixed slot, there before any error, so a wrong PIN never moves the keys under the finger. --}}
+            <native:column class="w-full h-10 items-center justify-center">
+                @if ($error !== null)
+                    <native:text class="text-sm text-center text-red-600" max-lines="2">{{ $error }}</native:text>
+                @endif
+            </native:column>
             @foreach ([['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9']] as $keys)
                 <native:row class="w-full gap-3">
                     @foreach ($keys as $digit)

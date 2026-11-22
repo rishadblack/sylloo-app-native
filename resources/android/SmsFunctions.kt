@@ -264,7 +264,7 @@ object SmsFunctions {
             if (!SmsPhone.canSend(context)) return BridgeResponse.success(mapOf("status" to "permission"))
 
             val sims = SmsPhone.sims(context)
-            val sim = SimChoice.pick(sims, slot ?: SmsPhone.defaultSlot(context)) ?: sims.firstOrNull()
+            val sim = SimChoice.forSend(sims, slot, if (slot == null) SmsPhone.defaultSlot(context) else null)
                 ?: return BridgeResponse.success(mapOf("status" to "no_sim"))
 
             Thread {

@@ -41,6 +41,13 @@ abstract class ScreenFace extends NativeComponent
     public array $fields = [];
 
     /**
+     * The screen's view for one state, built once per turn (audit P1: a poll tick built it three times, every second).
+     *
+     * @var array{0: string, 1: ScreenView}|null
+     */
+    private ?array $viewMemo = null;
+
+    /**
      * @return class-string<Screen>
      */
     abstract protected function screenClass(): string;
@@ -49,10 +56,11 @@ abstract class ScreenFace extends NativeComponent
     {
         Language::apply();
 
+        $this->viewMemo = null;
         $screen = $this->screen();
         $state = $screen->start($this->input());
 
-        foreach ($screen->view($state)->fields as $field) {
+        foreach ($this->viewFor($state)->fields as $field) {
             $value = $state->data[$field->name] ?? '';
             $this->fields[$field->name] = is_scalar($value) ? (string) $value : '';
         }
@@ -68,10 +76,11 @@ abstract class ScreenFace extends NativeComponent
     {
         Language::apply();
 
+        $this->viewMemo = null;
         $screen = $this->screen();
         $state = $screen->act(ScreenState::fromArray($this->state), $action, $this->fields, is_scalar($value) ? (string) $value : null);
 
-        foreach ($screen->view($state)->fields as $field) {
+        foreach ($this->viewFor($state)->fields as $field) {
             if (in_array($field->type, ['pin', 'pin_pad'], true)) {
                 $this->fields[$field->name] = '';
             }
@@ -182,6 +191,23 @@ abstract class ScreenFace extends NativeComponent
     }
 
     /**
+     * The phone's Back. On a screen the device must pass first (Activate, a state, Sign in, PIN, Create PIN, Lock) it
+     * does nothing while the device is not ready: the screen underneath (the app's Home below Lock) must not show
+     * (audit H1). Elsewhere, and on a ready device, Back goes back as usual.
+     */
+    public function onBackPressed(): void
+    {
+        if (in_array($this->screen()->name(), self::GATES, true) && ReadyDevice::screen() !== null) {
+            return;
+        }
+
+        parent::onBackPressed();
+    }
+
+    /** The shared screens that stand before the app (FirstScreen's answers and the steps they lead to). */
+    public const GATES = ['activate', 'state', 'sign_in', 'signed_in', 'pin', 'create_pin', 'lock'];
+
+    /**
      * Go to the app's first screen (a piece does this after the fingerprint unlocked the phone).
      */
     public function goHome(): void
@@ -223,7 +249,7 @@ abstract class ScreenFace extends NativeComponent
 
         $screen = $this->screen();
         $state = ScreenState::fromArray($this->state);
-        $view = $screen->view($state);
+        $view = $this->viewFor($state);
         $context = $screen->context($state);
         $pieces = app(NativePieces::class);
 
@@ -239,7 +265,7 @@ abstract class ScreenFace extends NativeComponent
             'fieldErrors' => $state->errors,
             'question' => $state->question,
             'context' => $context,
-            'placeLines' => $screen->placeLines($state),
+            'placeLines' => $screen->placeLines($state, $view),
             'places' => $places,
             'header' => $this->header(),
             'pad' => self::padLimits(),
@@ -354,7 +380,30 @@ abstract class ScreenFace extends NativeComponent
 
     protected function currentView(): ScreenView
     {
-        return $this->screen()->view(ScreenState::fromArray($this->state));
+        return $this->viewFor(ScreenState::fromArray($this->state));
+    }
+
+    /**
+     * The screen's view of [$state], kept for the rest of this turn (a tick, an action or a tap starts a new one).
+     */
+    protected function viewFor(ScreenState $state): ScreenView
+    {
+        $key = app()->getLocale().'|'.json_encode($state->toArray());
+
+        if ($this->viewMemo !== null && $this->viewMemo[0] === $key) {
+            return $this->viewMemo[1];
+        }
+
+        $view = $this->screen()->view($state);
+        $this->viewMemo = [$key, $view];
+
+        return $view;
+    }
+
+    /** A new turn: the next view is built again (it may read the clock or the device). */
+    protected function forgetView(): void
+    {
+        $this->viewMemo = null;
     }
 
     /**

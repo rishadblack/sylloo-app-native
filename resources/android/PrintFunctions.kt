@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -33,9 +34,12 @@ import com.nativephp.mobile.bridge.BridgeResponse
 import com.nativephp.mobile.ui.MainActivity
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.Closeable
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Timer
+import java.util.TimerTask
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -101,7 +105,8 @@ object PrintFunctions {
                 }
 
                 if (!png.isNullOrBlank()) {
-                    picture(try { Base64.decode(png, Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size) } } catch (e: Exception) { null })
+                    // Decoded off the main thread, at most twice the paper's width (audit B7).
+                    Thread { picture(decodePng(png, dots)) }.start()
                 } else {
                     Painter.paint(context, html!!, dots, picture)
                 }
@@ -171,6 +176,16 @@ object PrintFunctions {
         }
     }
 
+    private fun decodePng(png: String, dots: Int): Bitmap? = try {
+        val bytes = Base64.decode(png, Base64.DEFAULT)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val step = PrintRules.sampleSize(bounds.outWidth, bounds.outHeight, dots)
+        if (step == null) null else BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = step })
+    } catch (e: Throwable) {
+        null
+    }
+
     private fun answer(status: String, reason: String?): Map<String, Any> =
         if (reason == null) mapOf("status" to status) else mapOf("status" to status, "reason" to reason)
 
@@ -186,6 +201,8 @@ object PrintFunctions {
 
     /** One job: the permission, the bytes, the way to the printer, the event. */
     private object Jobs {
+        private val LINE = java.util.concurrent.Executors.newSingleThreadExecutor()
+
         val BLUETOOTH: Array<String> =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) arrayOf(Manifest.permission.BLUETOOTH_CONNECT) else emptyArray()
 
@@ -203,7 +220,9 @@ object PrintFunctions {
                     if (data == null) {
                         send("failed", "render")
                     } else {
-                        Thread {
+                        // One job at a time, in order: a second job opened a second link while the first still held
+                        // the printer (it waits up to 4 s for the printer's buffer) and both failed (audit B7).
+                        LINE.execute {
                             try {
                                 Link.send(context, target, data)
                                 send(success, null)
@@ -213,7 +232,7 @@ object PrintFunctions {
                                 Log.w(TAG, "Print failed: ${e.message}")
                                 send("failed", "io")
                             }
-                        }.start()
+                        }
                     }
                 }
             }
@@ -250,43 +269,88 @@ object PrintFunctions {
             val device = try { adapter.getRemoteDevice(address) } catch (e: IllegalArgumentException) { throw Refused("no_printer", "target") }
             if (device.bondState != BluetoothDevice.BOND_BONDED) throw Refused("no_printer", "not_paired")
 
-            val socket = try {
-                device.createRfcommSocketToServiceRecord(SPP).also { it.connect() }
-            } catch (e: IOException) {
-                try {
-                    device.createInsecureRfcommSocketToServiceRecord(SPP).also { it.connect() }
-                } catch (e2: IOException) {
-                    throw Refused("no_printer", "not_reachable")
-                }
-            }
+            val socket = connected(device.createRfcommSocketToServiceRecord(SPP))
+                ?: connected(device.createInsecureRfcommSocketToServiceRecord(SPP))
+                ?: throw Refused("no_printer", "not_reachable")
 
             socket.use {
-                val out = it.outputStream
-                var at = 0
-                while (at < data.size) {
-                    val size = minOf(1024, data.size - at)
-                    out.write(data, at, size)
-                    at += size
+                watched(it, data.size) {
+                    val out = it.outputStream
+                    var at = 0
+                    while (at < data.size) {
+                        val size = minOf(1024, data.size - at)
+                        out.write(data, at, size)
+                        at += size
+                    }
+                    out.flush()
                 }
-                out.flush()
                 // Cheap printers lose what is still in their buffer when the link closes at once.
                 Thread.sleep(minOf(4_000L, 300L + data.size / 20L))
             }
         }
 
+        /** The socket once connected, else null; a socket that did not connect is closed (it held a channel). */
+        @SuppressLint("MissingPermission")
+        private fun connected(socket: BluetoothSocket): BluetoothSocket? = try {
+            socket.connect()
+            socket
+        } catch (e: IOException) {
+            try { socket.close() } catch (_: IOException) {}
+            null
+        }
+
+        /**
+         * Run a blocking write with a deadline (audit H7): a printer that stops reading (paper out, cover open) blocks a
+         * Bluetooth write forever and a network write until its buffer fills, so `PrintAnswered` never came. After the
+         * deadline the link is closed, which ends the write, and the job answers `failed` / `timeout`.
+         */
+        private fun watched(link: Closeable, size: Int, write: () -> Unit) {
+            val deadline = minOf(MAX_WRITE_MS, BASE_WRITE_MS + size / BYTES_PER_MS)
+            val timedOut = AtomicBoolean(false)
+            val timer = Timer("sylloo-print-watch", true)
+            timer.schedule(object : TimerTask() {
+                override fun run() {
+                    timedOut.set(true)
+                    try { link.close() } catch (_: IOException) {}
+                }
+            }, deadline)
+            try {
+                write()
+            } catch (e: IOException) {
+                if (timedOut.get()) throw Refused("failed", "timeout")
+                throw e
+            } finally {
+                timer.cancel()
+            }
+            if (timedOut.get()) throw Refused("failed", "timeout")
+        }
+
+        /** Write deadline: 15 s, plus 1 s per 4 KB (a slow Bluetooth printer), at most 2 minutes. */
+        private const val BASE_WRITE_MS = 15_000L
+        private const val BYTES_PER_MS = 4L
+        private const val MAX_WRITE_MS = 120_000L
+
         private fun network(host: String, port: Int, data: ByteArray) {
+            val address = InetSocketAddress(host, port)
+            // A name may resolve to this phone itself: never print to its own services (audit S4).
+            address.address?.let {
+                if (it.isLoopbackAddress || it.isAnyLocalAddress || it.isMulticastAddress) throw Refused("no_printer", "target")
+            }
             val socket = Socket()
             try {
-                socket.connect(InetSocketAddress(host, port), 5_000)
+                socket.connect(address, 5_000)
             } catch (e: IOException) {
                 socket.close()
                 throw Refused("no_printer", "not_reachable")
             }
             socket.use {
                 it.soTimeout = 10_000
-                it.getOutputStream().apply {
-                    write(data)
-                    flush()
+                // soTimeout covers reads only; a write to a printer that stopped reading needs the watch.
+                watched(it, data.size) {
+                    it.getOutputStream().apply {
+                        write(data)
+                        flush()
+                    }
                 }
                 it.shutdownOutput()
             }
@@ -405,9 +469,13 @@ object PrintFunctions {
                         layout(web, widthPx, heightPx)
                         main.postDelayed({
                             try {
-                                val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+                                // Drawn at the printer's dots, whatever the screen's density (audit B7).
+                                val scale = PrintRules.drawScale(widthPx, dots)
+                                val rows = PrintRules.scaledRows(widthPx, heightPx, dots)
+                                val bitmap = Bitmap.createBitmap(dots, rows, Bitmap.Config.ARGB_8888)
                                 val canvas = Canvas(bitmap)
                                 canvas.drawColor(Color.WHITE)
+                                canvas.scale(scale, scale)
                                 web.draw(canvas)
                                 finish(bitmap)
                             } catch (e: Throwable) {

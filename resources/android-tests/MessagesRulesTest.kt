@@ -9,6 +9,18 @@ import org.junit.Test
 
 /** Phone SMS: the parts of a text, the chosen SIM, Android's answers as the ERP's reasons, the office's answers. */
 class MessagesRulesTest {
+    @Test
+    fun theOwnChecksGrowApartWhileNothingWaits() {
+        assertEquals(5L, MessagesRules.nextCheckMinutes(5, 0))
+        assertEquals(10L, MessagesRules.nextCheckMinutes(5, 1))
+        assertEquals(20L, MessagesRules.nextCheckMinutes(5, 2))
+        assertEquals(30L, MessagesRules.nextCheckMinutes(5, 3))
+        assertEquals(30L, MessagesRules.nextCheckMinutes(5, 50))
+        assertEquals(60L, MessagesRules.nextCheckMinutes(60, 3))
+        assertTrue(MessagesRules.idle(RunResult(0, 0, Stop.NOTHING)))
+        assertFalse(MessagesRules.idle(RunResult(1, 0, Stop.NOTHING)))
+        assertFalse(MessagesRules.idle(RunResult(0, 0, Stop.NO_INTERNET)))
+    }
 
     @Test
     fun aShortEnglishTextIsOnePartAndALongOneIsCutAt153() {
@@ -85,6 +97,10 @@ class MessagesRulesTest {
         assertNull(SimChoice.pick(sims, 2))
         assertNull(SimChoice.pick(sims, null))
         assertNull(SimChoice.pick(listOf(SimInfo(0, "DNA", 11)), 1))
+        // A one-off SMS never goes out from a SIM the person did not choose.
+        assertNull(SimChoice.forSend(listOf(SimInfo(0, "DNA", 11)), 1, 0))
+        assertEquals(1, SimChoice.forSend(sims, null, 1)?.slot)
+        assertEquals(0, SimChoice.forSend(sims, null, null)?.slot)
         assertEquals("SIM 2 · Saunalahti", SimChoice.label(1, "Saunalahti"))
         assertEquals("SIM 1", SimChoice.label(0, " "))
     }

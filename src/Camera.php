@@ -41,7 +41,8 @@ class Camera
     {
         $real = realpath($path);
 
-        if ($real === false || ! str_contains(str_replace('\\', '/', $real), '/sylloo-photos/') || ! str_ends_with($real, '.jpg')) {
+        // Only a photo right inside the folder (audit: any path with the folder's name somewhere passed).
+        if ($real === false || ! is_file($real) || basename(dirname($real)) !== 'sylloo-photos' || ! str_ends_with($real, '.jpg')) {
             return false;
         }
 
