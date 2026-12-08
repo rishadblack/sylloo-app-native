@@ -2,6 +2,12 @@
 
 All notable changes to `rishadblack/sylloo-app-native` are documented in this file.
 
+## 0.3.3 - 2026-12-08
+
+- Works with NativePHP Mobile 4.9 (`~4.9.0`) and NativePHP Mobile UI 0.11 (`^0.11.0`).
+- Tests: NativePHP 4.9 locks the element registry once the app has booted, so the test app registers the UI elements
+  while it boots and each test starts with an open registry.
+
 ## 0.3.2 - 2026-11-22
 
 ### Security and fixes (audit 2026-11-21; needs the base's next release for C1, H3 and the poll part of H2)

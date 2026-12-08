@@ -25,15 +25,19 @@ abstract class TestCase extends Orchestra
 {
     protected function setUp(): void
     {
+        // NativePHP Mobile 4.9 locks the element registry once the app has booted, and the lock is static: start each
+        // test's app with an open registry.
+        ElementRegistry::reset();
+
         parent::setUp();
 
         WaitingList::forgetAllowed();
-        $this->registerNativeUiElements();
     }
 
     /**
      * What an app's NativeServiceProvider::plugins() does for nativephp/mobile-ui and this package: their elements and
-     * Blade tags (a bare Testbench app has no plugins list, so NativePHP finds no plugin by itself).
+     * Blade tags (a bare Testbench app has no plugins list, so NativePHP finds no plugin by itself). Runs while the app
+     * boots, as an app's plugins do.
      */
     protected function registerNativeUiElements(): void
     {
@@ -78,6 +82,9 @@ abstract class TestCase extends Orchestra
 
     protected function defineEnvironment($app): void
     {
+        // Before NativePHP locks the registry (its own booted callback, added while the providers boot).
+        $app->booted(fn () => $this->registerNativeUiElements());
+
         $app['config']->set('app.key', 'base64:'.base64_encode(random_bytes(32)));
         $app['config']->set('logging.default', 'null');
         $app['config']->set('nativephp.version', '2.0.0');
