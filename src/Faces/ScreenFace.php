@@ -40,6 +40,10 @@ abstract class ScreenFace extends NativeComponent
     /** @var array<string, string> */
     public array $fields = [];
 
+    /** The Backs this screen refused ({@see self::onBackPressed()}); drawn in the frame, never seen. */
+    #[Locked]
+    public int $refusedBacks = 0;
+
     /**
      * The screen's view for one state, built once per turn (audit P1: a poll tick built it three times, every second).
      *
@@ -194,10 +198,16 @@ abstract class ScreenFace extends NativeComponent
      * The phone's Back. On a screen the device must pass first (Activate, a state, Sign in, PIN, Create PIN, Lock) it
      * does nothing while the device is not ready: the screen underneath (the app's Home below Lock) must not show
      * (audit H1). Elsewhere, and on a ready device, Back goes back as usual.
+     *
+     * Android takes the screen off by itself before it tells PHP, and shows it again only for a frame that differs from
+     * the last one: a plain return left the screen underneath open (phone check 2026-12-26: the business's page below
+     * Lock, with its session alive). So each refused Back is counted and the count is part of the frame.
      */
     public function onBackPressed(): void
     {
         if (in_array($this->screen()->name(), self::GATES, true) && ReadyDevice::screen() !== null) {
+            $this->refusedBacks++;
+
             return;
         }
 
@@ -270,6 +280,7 @@ abstract class ScreenFace extends NativeComponent
             'header' => $this->header(),
             'pad' => self::padLimits(),
             'back' => $this->showsBack($screen->name(), $state),
+            'refusedBacks' => $this->refusedBacks,
         ]);
     }
 

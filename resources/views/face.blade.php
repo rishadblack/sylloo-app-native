@@ -146,6 +146,9 @@
             @endforeach
         </native:column>
     </native:scroll-view>
+
+    {{-- Never seen: makes the frame after a refused Back differ, so Android puts this screen back (ScreenFace::onBackPressed). --}}
+    <native:column class="w-full h-0 opacity-{{ ($refusedBacks ?? 0) % 100 }}" />
 </native:column>
 
 @if ($question)

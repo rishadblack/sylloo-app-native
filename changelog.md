@@ -2,6 +2,12 @@
 
 All notable changes to `rishadblack/sylloo-app-native` are documented in this file.
 
+## 0.3.4 - 2026-12-26
+
+- Security: Back on Lock (also Sign in, PIN, Create PIN, Activate) showed the screen underneath, in Sylloo App the
+  business's page with its session alive. Android takes the screen off by itself; each refused Back now
+  changes the frame a little, so Android puts the screen back on top at once.
+
 ## 0.3.3 - 2026-12-08
 
 - Works with NativePHP Mobile 4.9 (`~4.9.0`) and NativePHP Mobile UI 0.11 (`^0.11.0`).

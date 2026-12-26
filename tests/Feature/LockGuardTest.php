@@ -58,6 +58,22 @@ describe('Back (audit H1)', function () {
         Native::test(Faces\Lock::class)->pressBack()->assertNoNavigation();
     });
 
+    it('sends Lock to the phone again after a refused Back: Android took it off by itself', function () {
+        app(Presence::class)->lock();
+        $bridge = Native::fakeBridge();
+
+        $lock = Native::test(Faces\Lock::class);
+        $frames = [json_encode($bridge->lastPublish())];
+
+        foreach (range(1, 3) as $press) {
+            $lock->pressBack()->assertNoNavigation()->assertSee('Locked');
+            $frames[] = json_encode($bridge->lastPublish());
+        }
+
+        // Android ignores a frame equal to the one it has.
+        expect(array_unique($frames))->toHaveCount(4);
+    });
+
     it('stays on Sign in while nobody is in', function () {
         app(Presence::class)->leave();
 
